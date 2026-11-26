@@ -272,7 +272,7 @@ export const DAILY_TASK_CATEGORIES = [
   "Shuffle Machine Cleaning",
   "Ball Change",
   "Dice Change",
-  "Compresoare",
+  "Compressor Check",
   "General",
 ] as const;
 
@@ -285,7 +285,7 @@ export function inferDailyTaskCategory(
   if (/shuffle/i.test(title)) return "Shuffle Machine Cleaning";
   if (/ball\s*change/i.test(title)) return "Ball Change";
   if (/dice\s*change/i.test(title)) return "Dice Change";
-  if (/compresoare/i.test(title)) return "Compresoare";
+  if (/compressor|compresoare/i.test(title)) return "Compressor Check";
   return "General";
 }
 

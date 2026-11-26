@@ -40,7 +40,7 @@ export const TASK_TEMPLATES: TaskTemplateOption[] = [
   {
     id: "mega-wheel-roulette-calibration",
     category: "Mega Wheel",
-    name: "Roulette Calibration",
+    name: "Wheel Calibration",
   },
   {
     id: "mega-wheel-other",
