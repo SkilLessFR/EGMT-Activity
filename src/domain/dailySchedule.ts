@@ -110,6 +110,14 @@ function getEmployeesForShiftOnDate(
   return result;
 }
 
+const DAILY_TASK_EXCLUDED_EMPLOYEES = new Set(["palade alexandru-ionut"]);
+
+function filterExcludedDailyEmployees(employees: string[]): string[] {
+  return employees.filter(
+    (emp) => !DAILY_TASK_EXCLUDED_EMPLOYEES.has(emp.trim().toLowerCase())
+  );
+}
+
 /**
  * Determines eligible employees from RosterData (and previous day's RosterData
  * when midnight-crossing N shift is active between 00:00 and 05:59).
@@ -157,17 +165,21 @@ export function getEligibleEmployeesForDailyTask(params: {
       }
     }
 
-    return eligible;
+    return filterExcludedDailyEmployees(eligible);
   }
 
   // Specific targetShift
   if (targetShift === "N" && mins >= 0 && mins < 6 * 60) {
     // Between 00:00 and 05:59 on date D, N shift active is from date D-1
     const rosterToUse = previousRoster ?? currentRoster;
-    return getEmployeesForShiftOnDate(rosterToUse, prevDate, "N");
+    return filterExcludedDailyEmployees(
+      getEmployeesForShiftOnDate(rosterToUse, prevDate, "N")
+    );
   }
 
-  return getEmployeesForShiftOnDate(currentRoster, scheduledDate, targetShift);
+  return filterExcludedDailyEmployees(
+    getEmployeesForShiftOnDate(currentRoster, scheduledDate, targetShift)
+  );
 }
 
 /**
