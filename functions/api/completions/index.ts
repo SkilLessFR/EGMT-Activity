@@ -187,6 +187,73 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   return jsonResponse(response, 201);
 };
 
+const CORRECTION_WINDOW_MS = 30 * 60 * 1000;
+
+export const onRequestPut: PagesFunction<Env> = async (context) => {
+  const parsed = await parseJsonBody<{
+    monthKey?: string;
+    id?: string;
+    completedBy?: string;
+  }>(context.request);
+  if (!parsed.ok) {
+    return parsed.response;
+  }
+
+  const { monthKey, id, completedBy } = parsed.data;
+  if (!isValidMonthKey(monthKey)) {
+    return errorResponse("Invalid monthKey; expected YYYY-MM", 400);
+  }
+  if (!isNonEmptyString(id)) {
+    return errorResponse("id is required", 400);
+  }
+  if (!isNonEmptyString(completedBy)) {
+    return errorResponse("completedBy is required", 400);
+  }
+
+  const kv = context.env.EGMT_ACTIVIT;
+  const monthMap = await getMonthCompletionsMap(kv, monthKey);
+  const targetId = id.trim();
+  const entry = Object.entries(monthMap).find(([, c]) => c.id === targetId);
+  if (!entry) {
+    return errorResponse("Completion not found", 404);
+  }
+
+  const [existingKey, existing] = entry;
+  const elapsedMs = Date.now() - Date.parse(existing.completedAt);
+  if (Number.isNaN(elapsedMs) || elapsedMs > CORRECTION_WINDOW_MS) {
+    return errorResponse(
+      "Correction window (30 minutes) has expired",
+      403
+    );
+  }
+
+  const nextEmployee = completedBy.trim();
+  const updated: TaskCompletion = {
+    ...existing,
+    completedBy: nextEmployee,
+  };
+
+  if (existing.taskType === "MAINTENANCE") {
+    const newKey = maintenanceCompletionKey(
+      monthKey,
+      existing.occurrenceId,
+      nextEmployee
+    );
+    delete monthMap[existingKey];
+    monthMap[newKey] = updated;
+  } else {
+    monthMap[existingKey] = updated;
+  }
+
+  await Promise.all([
+    kv.put(completionsMonthKey(monthKey), JSON.stringify(monthMap)),
+    bumpSyncVersion(kv),
+  ]);
+
+  const response: CreateCompletionResponse = { completion: updated };
+  return jsonResponse(response, 200);
+};
+
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const url = new URL(context.request.url);
   const month = url.searchParams.get("month");

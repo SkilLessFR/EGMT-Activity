@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -27,6 +27,7 @@ import {
   fetchScheduledMaintenance,
   getErrorMessage,
   logScheduledMaintenanceChange,
+  updateCompletionEmployee,
   updateDailyTask,
 } from "../api/client";
 import { compressImageToDataUrl } from "../utils/image";
@@ -934,6 +935,8 @@ export function DailyTasksView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
+  const [notOnShiftKey, setNotOnShiftKey] = useState<string | null>(null);
+  const notOnShiftTimerRef = useRef<number | null>(null);
   const [commentTarget, setCommentTarget] = useState<DailyOccurrence | null>(null);
 
   const [manageModalOpen, setManageModalOpen] = useState(false);
@@ -1242,8 +1245,22 @@ export function DailyTasksView({
     return map;
   }, [comments]);
 
+  const isActiveShiftView =
+    shiftFilter === shiftWindow.primaryShift && selectedDate === nowParts.date;
+
   const handleComplete = async (occ: DailyOccurrence, employee: string) => {
     const key = `${occ.occurrenceId}:${employee}`;
+
+    if (!isActiveShiftView) {
+      setNotOnShiftKey(key);
+      if (notOnShiftTimerRef.current !== null) {
+        window.clearTimeout(notOnShiftTimerRef.current);
+      }
+      notOnShiftTimerRef.current = window.setTimeout(() => {
+        setNotOnShiftKey((curr) => (curr === key ? null : curr));
+      }, 2500);
+      return;
+    }
 
     if (occ.source === "SCHEDULED" && occ.scheduledItemId) {
       setSubmittingKey(key);
@@ -1326,6 +1343,52 @@ export function DailyTasksView({
     }
   };
 
+  const handleSwitchCompletedEmployee = async (
+    occ: DailyOccurrence,
+    newEmployee: string
+  ) => {
+    if (!occ.completion) return;
+    const completion = occ.completion;
+    const key = `switch:${occ.occurrenceId}:${newEmployee}`;
+    const prevEmployee = completion.completedBy;
+
+    setSubmittingKey(key);
+    setCompletions((prev) =>
+      prev.map((c) =>
+        c.id === completion.id ? { ...c, completedBy: newEmployee } : c
+      )
+    );
+
+    try {
+      const updated = await updateCompletionEmployee({
+        monthKey: occ.scheduledDate.slice(0, 7),
+        id: completion.id,
+        completedBy: newEmployee,
+      });
+      setCompletions((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
+      showToast({
+        tone: "success",
+        title: "Technician updated",
+        description: `${occ.taskTitle} → ${newEmployee}`,
+      });
+    } catch (err) {
+      setCompletions((prev) =>
+        prev.map((c) =>
+          c.id === completion.id ? { ...c, completedBy: prevEmployee } : c
+        )
+      );
+      showToast({
+        tone: "error",
+        title: "Could not switch technician",
+        description: getErrorMessage(err),
+      });
+    } finally {
+      setSubmittingKey(null);
+    }
+  };
+
   const renderOccurrenceRow = (occ: DailyOccurrence) => {
     const isCompleted = occ.status === "completed" && occ.completion !== null;
     const occComments = commentsByOccurrence.get(occ.occurrenceId) ?? [];
@@ -1384,13 +1447,51 @@ export function DailyTasksView({
           </div>
 
           {isCompleted && occ.completion ? (
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-emerald-300/80">
-              <Check className="h-3 w-3 shrink-0" />
-              <span>{occ.completion.completedBy}</span>
-              <span className="text-zinc-600">·</span>
-              <span className="font-mono tabular-nums">
-                {formatBucharestDateTime(occ.completion.completedAt).slice(11, 16)}
-              </span>
+            <div className="mt-1.5 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] text-emerald-300/80">
+                <Check className="h-3 w-3 shrink-0" />
+                <span>{occ.completion.completedBy}</span>
+                <span className="text-zinc-600">·</span>
+                <span className="font-mono tabular-nums">
+                  {formatBucharestDateTime(occ.completion.completedAt).slice(11, 16)}
+                </span>
+              </div>
+              {(() => {
+                if (occ.source === "SCHEDULED") return null;
+                const completedMs = Date.parse(occ.completion.completedAt);
+                const remainingMs = 30 * 60 * 1000 - (Date.now() - completedMs);
+                if (Number.isNaN(remainingMs) || remainingMs <= 0) return null;
+                const remainingMins = Math.ceil(remainingMs / 60_000);
+                const otherEmployees = occ.eligibleEmployees.filter(
+                  (emp) => emp !== occ.completion!.completedBy
+                );
+                if (otherEmployees.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[10px] text-zinc-500">
+                      Switch ({remainingMins}m):
+                    </span>
+                    {otherEmployees.map((emp) => {
+                      const switchKey = `switch:${occ.occurrenceId}:${emp}`;
+                      const busy = submittingKey === switchKey;
+                      return (
+                        <button
+                          key={emp}
+                          type="button"
+                          disabled={submittingKey !== null}
+                          onClick={() =>
+                            void handleSwitchCompletedEmployee(occ, emp)
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                        >
+                          {busy && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                          <span>{emp}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <div className="mt-1.5">
@@ -1416,20 +1517,27 @@ export function DailyTasksView({
                   {occ.eligibleEmployees.map((emp) => {
                     const key = `${occ.occurrenceId}:${emp}`;
                     const busy = submittingKey === key;
+                    const isNotOnShift = notOnShiftKey === key;
                     return (
                       <button
                         key={emp}
                         type="button"
                         disabled={submittingKey !== null}
                         onClick={() => void handleComplete(occ, emp)}
-                        className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+                        className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 ${
+                          isNotOnShift
+                            ? "border-red-500/60 bg-red-500/15 text-red-300"
+                            : "border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+                        }`}
                       >
                         {busy ? (
                           <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
+                        ) : isNotOnShift ? (
+                          <AlertCircle className="h-3 w-3 text-red-400" />
                         ) : (
                           <Check className="h-3 w-3 text-zinc-500" />
                         )}
-                        <span>{emp}</span>
+                        <span>{isNotOnShift ? "Not on shift" : emp}</span>
                       </button>
                     );
                   })}

@@ -255,6 +255,18 @@ export async function createCompletion(
   return res.completion;
 }
 
+export async function updateCompletionEmployee(payload: {
+  monthKey: string;
+  id: string;
+  completedBy: string;
+}): Promise<TaskCompletion> {
+  const res = await requestJson<CreateCompletionResponse>("/api/completions", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+  return res.completion;
+}
+
 // --- Roster ---
 
 export async function uploadRoster(roster: RosterData): Promise<RosterUploadResponse> {
