@@ -937,6 +937,9 @@ export function DailyTasksView({
   const [commentTarget, setCommentTarget] = useState<DailyOccurrence | null>(null);
 
   const [manageModalOpen, setManageModalOpen] = useState(false);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [manageShiftFilter, setManageShiftFilter] = useState<"ALL" | TargetShift>("ALL");
   const [expandedManageCategories, setExpandedManageCategories] = useState<
     Record<string, boolean>
@@ -1550,7 +1553,14 @@ export function DailyTasksView({
             </Button>
           )}
 
-          <Button variant="ghost" onClick={() => setManageModalOpen(true)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setPinInput("");
+              setPinError(null);
+              setPinModalOpen(true);
+            }}
+          >
             <Settings2 className="h-3.5 w-3.5" />
             <span>Manage ({tasks.length})</span>
           </Button>
@@ -1776,6 +1786,67 @@ export function DailyTasksView({
             </>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={pinModalOpen}
+        onClose={() => setPinModalOpen(false)}
+        title="Enter Manage PIN"
+        subtitle="Enter PIN to access Daily Task Definitions"
+        icon={<Settings2 className="h-4 w-4" />}
+        maxWidthClass="max-w-sm"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (pinInput.trim() === "12235") {
+              setPinModalOpen(false);
+              setPinInput("");
+              setPinError(null);
+              setManageModalOpen(true);
+            } else {
+              setPinError("Incorrect PIN");
+            }
+          }}
+          className="space-y-4"
+        >
+          {pinError && (
+            <div className="flex items-center gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+              <span>{pinError}</span>
+            </div>
+          )}
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+              PIN
+            </label>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              value={pinInput}
+              onChange={(e) => {
+                setPinInput(e.target.value);
+                if (pinError) setPinError(null);
+              }}
+              placeholder="Enter PIN..."
+              className={inputClassName}
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setPinModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary">
+              Unlock
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <TemplateLogModal
