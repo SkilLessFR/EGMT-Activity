@@ -16,6 +16,17 @@ import {
 } from "../_lib/http";
 import { type Env, rosterKey } from "../_lib/kv";
 
+function normalizeRosterShift(val: unknown): RosterShift | null {
+  if (isValidRosterShift(val)) return val;
+  if (typeof val === "string" && val.trim().length > 0) {
+    const upper = val.trim().toUpperCase();
+    if (isValidRosterShift(upper)) return upper;
+    // Non-standard codes like "HUP", "CO", "CM" are treated as non-working (OFF)
+    return "OFF";
+  }
+  return null;
+}
+
 function validateRosterPayload(
   raw: unknown
 ): { ok: true; roster: RosterData; monthKey: string } | { ok: false; errors: string[] } {
@@ -115,10 +126,10 @@ function validateRosterPayload(
       }
       const rowMap = empRow as Record<string, unknown>;
       for (const isoDate of isoDates) {
-        const shift = rowMap[isoDate];
-        if (!isValidRosterShift(shift)) {
+        const shift = normalizeRosterShift(rowMap[isoDate]);
+        if (!shift) {
           errors.push(
-            `rows["${emp}"]["${isoDate}"] must be one of M, A, N, MID, OFF`
+            `rows["${emp}"]["${isoDate}"] must be a non-empty shift code`
           );
           break;
         }
@@ -128,7 +139,7 @@ function validateRosterPayload(
           errors.push(`rows["${emp}"] has invalid date key "${dateKey}"`);
           break;
         }
-        if (!isValidRosterShift(val)) {
+        if (!normalizeRosterShift(val)) {
           errors.push(
             `rows["${emp}"]["${dateKey}"] has invalid shift "${String(val)}"`
           );
@@ -146,7 +157,11 @@ function validateRosterPayload(
   const employees = (obj.employees as string[]).map((e) => e.trim());
   const rawRows = obj.rows as Record<string, Record<string, RosterShift>>;
   for (const emp of obj.employees as string[]) {
-    normalizedRows[emp.trim()] = { ...rawRows[emp] };
+    const empRow: Record<string, RosterShift> = {};
+    for (const [dateKey, val] of Object.entries(rawRows[emp])) {
+      empRow[dateKey] = normalizeRosterShift(val) ?? "OFF";
+    }
+    normalizedRows[emp.trim()] = empRow;
   }
 
   const roster: RosterData = {
