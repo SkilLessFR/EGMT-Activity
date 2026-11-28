@@ -16,6 +16,16 @@ interface RosterModalProps {
 
 const VALID_ROSTER_SHIFTS = new Set<RosterShift>(["M", "A", "N", "MID", "OFF"]);
 
+function normalizeShiftClient(val: unknown): RosterShift | null {
+  if (typeof val !== "string") return null;
+  const upper = val.trim().toUpperCase();
+  if (!upper) return null;
+  if (VALID_ROSTER_SHIFTS.has(upper as RosterShift)) {
+    return upper as RosterShift;
+  }
+  return "OFF";
+}
+
 function validateRosterClient(data: unknown): { roster?: RosterData; errors: string[] } {
   const errors: string[] = [];
   if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -70,7 +80,7 @@ function validateRosterClient(data: unknown): { roster?: RosterData; errors: str
         break;
       }
       for (const [colIdx, val] of Object.entries(empRow as Record<string, unknown>)) {
-        if (typeof val !== "string" || !VALID_ROSTER_SHIFTS.has(val as RosterShift)) {
+        if (!normalizeShiftClient(val)) {
           errors.push(`Invalid shift "${String(val)}" for "${emp}" at column ${colIdx}.`);
           break;
         }
@@ -82,7 +92,23 @@ function validateRosterClient(data: unknown): { roster?: RosterData; errors: str
     return { errors };
   }
 
-  return { roster: data as RosterData, errors: [] };
+  const rawRoster = data as RosterData;
+  const normalizedRows: Record<string, Record<string, RosterShift>> = {};
+  for (const emp of rawRoster.employees) {
+    const empRow: Record<string, RosterShift> = {};
+    for (const [colIdx, val] of Object.entries(rawRoster.rows[emp] ?? {})) {
+      empRow[colIdx] = normalizeShiftClient(val) ?? "OFF";
+    }
+    normalizedRows[emp] = empRow;
+  }
+
+  return {
+    roster: {
+      ...rawRoster,
+      rows: normalizedRows,
+    },
+    errors: [],
+  };
 }
 
 export function RosterModal({
