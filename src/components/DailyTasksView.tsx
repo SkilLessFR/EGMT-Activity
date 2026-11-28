@@ -19,6 +19,7 @@ import {
   createComment,
   createCompletion,
   createDailyTask,
+  deleteComment,
   deleteDailyTask,
   fetchComments,
   fetchCompletions,
@@ -643,6 +644,7 @@ interface TaskCommentsModalProps {
   comments: TaskComment[];
   onClose: () => void;
   onCommentAdded: (comment: TaskComment) => void;
+  onCommentDeleted: (commentId: string) => void;
 }
 
 function TaskCommentsModal({
@@ -650,6 +652,7 @@ function TaskCommentsModal({
   comments,
   onClose,
   onCommentAdded,
+  onCommentDeleted,
 }: TaskCommentsModalProps) {
   const { showToast } = useToast();
   const [author, setAuthor] = useState("");
@@ -657,6 +660,7 @@ function TaskCommentsModal({
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
 
@@ -727,6 +731,20 @@ function TaskCommentsModal({
     }
   };
 
+  const handleDeleteComment = async (comment: TaskComment) => {
+    setDeletingCommentId(comment.id);
+    setError(null);
+    try {
+      await deleteComment(comment.id, comment.scheduledDate.slice(0, 7));
+      onCommentDeleted(comment.id);
+      showToast({ tone: "success", title: "Comment deleted" });
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setDeletingCommentId(null);
+    }
+  };
+
   return (
     <>
       <Modal
@@ -755,9 +773,21 @@ function TaskCommentsModal({
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-zinc-100">{c.author}</span>
-                    <span className="font-mono tabular-nums text-zinc-500">
-                      {formatBucharestDateTime(c.createdAt)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono tabular-nums text-zinc-500">
+                        {formatBucharestDateTime(c.createdAt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteComment(c)}
+                        disabled={deletingCommentId === c.id}
+                        aria-label="Delete comment"
+                        title="Delete comment"
+                        className="rounded p-1 text-zinc-500 transition hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   {c.message && (
                     <p className="mt-1.5 whitespace-pre-wrap text-sm text-zinc-200">
@@ -1147,6 +1177,9 @@ export function DailyTasksView({
   const commentsByOccurrence = useMemo(() => {
     const map = new Map<string, TaskComment[]>();
     for (const c of comments) {
+      if (!c.message?.trim() && !c.photoDataUrl?.trim()) {
+        continue;
+      }
       const list = map.get(c.occurrenceId);
       if (list) {
         list.push(c);
@@ -1897,6 +1930,9 @@ export function DailyTasksView({
         }
         onClose={() => setCommentTarget(null)}
         onCommentAdded={(created) => setComments((prev) => [...prev, created])}
+        onCommentDeleted={(commentId) =>
+          setComments((prev) => prev.filter((c) => c.id !== commentId))
+        }
       />
     </div>
   );

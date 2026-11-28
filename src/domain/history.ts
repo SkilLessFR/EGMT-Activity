@@ -373,13 +373,18 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
     Array.isArray(taskComments)
   ) {
     for (const c of taskComments) {
+      const trimmedMessage = c.message?.trim() ?? "";
+      const hasPhoto = Boolean(c.photoDataUrl?.trim());
+      if (!trimmedMessage && !hasPhoto) {
+        continue;
+      }
       const occTimeMatch = /^daily:[^:]+:\d{4}-\d{2}-\d{2}:(\d{2}:\d{2})$/.exec(
         c.occurrenceId
       );
       const scheduledTime = occTimeMatch
         ? occTimeMatch[1]
         : getBucharestTime(new Date(c.createdAt));
-      const msgPart = c.message ? `Comment: ${c.message}` : "Comment (photo)";
+      const msgPart = trimmedMessage ? `Comment: ${trimmedMessage}` : "Comment (photo)";
       items.push({
         id: `comment:${c.id}`,
         occurrenceId: c.occurrenceId,

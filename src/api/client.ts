@@ -389,6 +389,13 @@ export async function createComment(payload: CreateCommentRequest): Promise<Task
   return data.comment;
 }
 
+export async function deleteComment(id: string, month: string): Promise<void> {
+  const qs = new URLSearchParams({ id, month });
+  await requestJson<{ deleted: boolean }>(`/api/comments?${qs.toString()}`, {
+    method: "DELETE",
+  });
+}
+
 export async function createTemplateLog(
   payload: CreateTemplateLogRequest
 ): Promise<TemplateLogEntry> {
