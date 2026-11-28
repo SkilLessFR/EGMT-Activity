@@ -505,6 +505,58 @@ export function filterOccurrencesForCurrentShift(params: {
   return filtered;
 }
 
+export type DailyShiftTab = "N_00_06" | "M" | "A" | "N";
+
+/**
+ * Returns the Daily Tasks tab corresponding to the given HH:MM time in Europe/Bucharest.
+ * - 00:00–05:59 -> "N_00_06"
+ * - 06:00–13:59 -> "M"
+ * - 14:00–21:59 -> "A"
+ * - 22:00–23:59 -> "N"
+ */
+export function getCurrentShiftTab(nowTime: string): DailyShiftTab {
+  const window = getCurrentShiftWindow(nowTime);
+  if (window.primaryShift === "N") {
+    return window.nightHalf === "second" ? "N_00_06" : "N";
+  }
+  return window.primaryShift;
+}
+
+/**
+ * Filters a single calendar day's occurrences to one of the four chronological shift tabs:
+ * - "N_00_06": Night/ALL_ACTIVE tasks scheduled in 00:00–05:59
+ * - "M": Morning/MID/ALL_ACTIVE tasks scheduled in 06:00–13:59
+ * - "A": Afternoon/ALL_ACTIVE tasks scheduled in 14:00–21:59
+ * - "N": Night/ALL_ACTIVE tasks scheduled in 22:00–23:59
+ */
+export function filterOccurrencesForShiftTab(
+  occurrences: DailyOccurrence[],
+  tab: DailyShiftTab
+): DailyOccurrence[] {
+  if (tab === "N_00_06") {
+    return occurrences.filter((occ) => {
+      if (occ.targetShift !== "N" && occ.targetShift !== "ALL_ACTIVE") return false;
+      return parseTimeToMinutes(occ.scheduledTime) < 6 * 60;
+    });
+  }
+  if (tab === "N") {
+    return occurrences.filter((occ) => {
+      if (occ.targetShift !== "N" && occ.targetShift !== "ALL_ACTIVE") return false;
+      return parseTimeToMinutes(occ.scheduledTime) >= 22 * 60;
+    });
+  }
+  if (tab === "M") {
+    return filterOccurrencesForCurrentShift({
+      occurrences,
+      nowTime: "10:00",
+    });
+  }
+  return filterOccurrencesForCurrentShift({
+    occurrences,
+    nowTime: "18:00",
+  });
+}
+
 export interface GroupedDailyOccurrences {
   overdue: DailyOccurrence[];
   dueNow: DailyOccurrence[];

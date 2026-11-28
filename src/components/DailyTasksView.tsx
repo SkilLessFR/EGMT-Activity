@@ -33,8 +33,10 @@ import {
 import { compressImageToDataUrl } from "../utils/image";
 import {
   DAILY_TASK_CATEGORIES,
-  filterOccurrencesForCurrentShift,
+  type DailyShiftTab,
+  filterOccurrencesForShiftTab,
   generateDailyOccurrences,
+  getCurrentShiftTab,
   getCurrentShiftWindow,
   getEligibleEmployeesForDailyTask,
   getShiftStartTime,
@@ -951,8 +953,8 @@ export function DailyTasksView({
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<DailyTask | null>(null);
   const [completedCollapsed, setCompletedCollapsed] = useState(false);
-  const [shiftFilter, setShiftFilter] = useState<"M" | "A" | "N">(
-    () => getCurrentShiftWindow(getBucharestNowParts().time).primaryShift
+  const [shiftFilter, setShiftFilter] = useState<DailyShiftTab>(
+    () => getCurrentShiftTab(getBucharestNowParts().time)
   );
 
   useEffect(() => {
@@ -979,37 +981,23 @@ export function DailyTasksView({
       setError(null);
     }
     try {
-      const needsPrevCompletions = shiftWindow.nightHalf === "second";
       const [
         tasksRes,
         completionsRes,
-        prevCompletionsRes,
         commentsRes,
-        prevCommentsRes,
         scheduledRes,
       ] = await Promise.all([
         fetchDailyTasks(),
         fetchCompletions({ date: selectedDate }),
-        needsPrevCompletions ? fetchCompletions({ date: prevDate }) : Promise.resolve([]),
         fetchComments({ date: selectedDate }),
-        needsPrevCompletions ? fetchComments({ date: prevDate }) : Promise.resolve([]),
         fetchScheduledMaintenance(),
       ]);
       setTasks(tasksRes);
       setScheduledItems(scheduledRes.items);
       setScheduledLogs(scheduledRes.logs);
-      const mergedMap = new Map<string, TaskCompletion>();
-      for (const c of completionsRes) mergedMap.set(c.id, c);
-      for (const c of prevCompletionsRes) mergedMap.set(c.id, c);
-      setCompletions(Array.from(mergedMap.values()));
-
-      const mergedComments = new Map<string, TaskComment>();
-      for (const c of commentsRes) mergedComments.set(c.id, c);
-      for (const c of prevCommentsRes) mergedComments.set(c.id, c);
+      setCompletions(completionsRes);
       setComments(
-        Array.from(mergedComments.values()).sort((a, b) =>
-          a.createdAt.localeCompare(b.createdAt)
-        )
+        [...commentsRes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       );
 
       if (!(currentMonthKey in rosterCache)) {
@@ -1025,7 +1013,7 @@ export function DailyTasksView({
     } finally {
       setLoading(false);
     }
-  }, [selectedDate, prevDate, shiftWindow.nightHalf, currentMonthKey, prevMonthKey, rosterCache, onRosterLoaded]);
+  }, [selectedDate, currentMonthKey, prevMonthKey, rosterCache, onRosterLoaded]);
 
   useEffect(() => {
     void loadData();
@@ -1096,86 +1084,10 @@ export function DailyTasksView({
     nowParts.time,
   ]);
 
-  const prevDateOccurrences = useMemo(() => {
-    if (shiftFilter !== "N" || shiftWindow.nightHalf !== "second") {
-      return [];
-    }
-    const daily = generateDailyOccurrences({
-      tasks,
-      selectedDate: prevDate,
-      completions,
-      currentRoster: previousRoster,
-      previousRoster: null,
-      nowDate: nowParts.date,
-      nowTime: nowParts.time,
-    });
-    const scheduled = generateScheduledDailyOccurrences({
-      items: scheduledItems,
-      logs: scheduledLogs,
-      selectedDate: prevDate,
-      currentRoster: previousRoster,
-      previousRoster: null,
-      nowDate: nowParts.date,
-      nowTime: nowParts.time,
-    });
-    return [...daily, ...scheduled];
-  }, [
-    shiftFilter,
-    shiftWindow.nightHalf,
-    tasks,
-    scheduledItems,
-    scheduledLogs,
-    prevDate,
-    completions,
-    previousRoster,
-    nowParts.date,
-    nowParts.time,
-  ]);
-
-  const occurrences = useMemo(() => {
-    if (shiftFilter === shiftWindow.primaryShift) {
-      return filterOccurrencesForCurrentShift({
-        occurrences: dayOccurrences,
-        prevDateOccurrences,
-        nowTime: nowParts.time,
-        selectedDate,
-        nowDate: nowParts.date,
-      });
-    }
-    if (shiftFilter === "M") {
-      return filterOccurrencesForCurrentShift({
-        occurrences: dayOccurrences,
-        nowTime: "10:00",
-        selectedDate,
-        nowDate: nowParts.date,
-      });
-    }
-    if (shiftFilter === "A") {
-      return filterOccurrencesForCurrentShift({
-        occurrences: dayOccurrences,
-        nowTime: "18:00",
-        selectedDate,
-        nowDate: nowParts.date,
-      });
-    }
-    // Night selected while not currently in Night shift: show all Night/ALL_ACTIVE tasks in 22:00–05:59
-    return dayOccurrences.filter((occ) => {
-      if (occ.targetShift === "N") return true;
-      if (occ.targetShift === "ALL_ACTIVE") {
-        const [h] = occ.scheduledTime.split(":").map(Number);
-        return h >= 22 || h < 6;
-      }
-      return false;
-    });
-  }, [
-    shiftFilter,
-    shiftWindow.primaryShift,
-    dayOccurrences,
-    prevDateOccurrences,
-    nowParts.time,
-    selectedDate,
-    nowParts.date,
-  ]);
+  const occurrences = useMemo(
+    () => filterOccurrencesForShiftTab(dayOccurrences, shiftFilter),
+    [dayOccurrences, shiftFilter]
+  );
 
   const grouped = useMemo(
     () => groupDailyOccurrences(occurrences),
@@ -1245,8 +1157,13 @@ export function DailyTasksView({
     return map;
   }, [comments]);
 
+  const activeShiftTab = useMemo(
+    () => getCurrentShiftTab(nowParts.time),
+    [nowParts.time]
+  );
+
   const isActiveShiftView =
-    shiftFilter === shiftWindow.primaryShift && selectedDate === nowParts.date;
+    shiftFilter === activeShiftTab && selectedDate === nowParts.date;
 
   const handleComplete = async (occ: DailyOccurrence, employee: string) => {
     const key = `${occ.occurrenceId}:${employee}`;
@@ -1686,9 +1603,10 @@ export function DailyTasksView({
       {/* Shift Filter */}
       {!loading && !error && (
         <div className="flex items-center justify-end border-b border-white/[0.06] pb-2 text-xs text-zinc-500">
-          <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5">
+          <div className="inline-flex flex-wrap rounded-lg bg-white/[0.04] p-0.5">
             {(
               [
+                { value: "N_00_06", label: "Night 00 - 06" },
                 { value: "M", label: "Morning" },
                 { value: "A", label: "After" },
                 { value: "N", label: "Night" },

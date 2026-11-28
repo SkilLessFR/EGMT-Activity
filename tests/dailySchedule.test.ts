@@ -3,8 +3,10 @@ import {
   buildDailyOccurrenceId,
   computeDailyOccurrenceStatus,
   filterOccurrencesForCurrentShift,
+  filterOccurrencesForShiftTab,
   generateDailyOccurrences,
   getActiveShiftsAtTime,
+  getCurrentShiftTab,
   getCurrentShiftWindow,
   getEligibleEmployeesForDailyTask,
   groupDailyOccurrences,
@@ -642,6 +644,41 @@ describe("dailySchedule", () => {
       expect(isDailyTaskScheduledOnDate(task5Days, "2026-11-19")).toBe(false);
       expect(isDailyTaskScheduledOnDate(task5Days, "2026-11-20")).toBe(true);
       expect(isDailyTaskScheduledOnDate(task5Days, "2026-11-25")).toBe(true);
+    });
+
+    it("splits night shift into N_00_06 (00:00-05:59) and N (22:00-23:59) tabs", () => {
+      expect(getCurrentShiftTab("02:30")).toBe("N_00_06");
+      expect(getCurrentShiftTab("08:00")).toBe("M");
+      expect(getCurrentShiftTab("16:00")).toBe("A");
+      expect(getCurrentShiftTab("22:30")).toBe("N");
+
+      const sampleTasks: DailyTask[] = [
+        makeTask({ id: "n-early", targetShift: "N", times: ["03:00"] }),
+        makeTask({ id: "all-early", targetShift: "ALL_ACTIVE", times: ["04:00"] }),
+        makeTask({ id: "m-task", targetShift: "M", times: ["08:00"] }),
+        makeTask({ id: "a-task", targetShift: "A", times: ["16:00"] }),
+        makeTask({ id: "n-late", targetShift: "N", times: ["22:30"] }),
+        makeTask({ id: "all-late", targetShift: "ALL_ACTIVE", times: ["23:00"] }),
+      ];
+
+      const occs = generateDailyOccurrences({
+        tasks: sampleTasks,
+        selectedDate: "2026-11-28",
+        completions: [],
+        nowDate: "2026-11-28",
+        nowTime: "10:00",
+      });
+
+      expect(filterOccurrencesForShiftTab(occs, "N_00_06").map((o) => o.taskId)).toEqual([
+        "n-early",
+        "all-early",
+      ]);
+      expect(filterOccurrencesForShiftTab(occs, "M").map((o) => o.taskId)).toEqual(["m-task"]);
+      expect(filterOccurrencesForShiftTab(occs, "A").map((o) => o.taskId)).toEqual(["a-task"]);
+      expect(filterOccurrencesForShiftTab(occs, "N").map((o) => o.taskId)).toEqual([
+        "n-late",
+        "all-late",
+      ]);
     });
   });
 });
