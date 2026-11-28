@@ -13,6 +13,7 @@ import type {
 import { errorResponse, isValidIsoDate, jsonResponse } from "../_lib/http";
 import {
   type Env,
+  getMonthComments,
   getMonthCompletions,
   KV_KEYS,
   templateLogsMonthKey,
@@ -67,7 +68,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const includeTemplate =
     categoryParam === "ALL" || categoryParam === "TEMPLATE";
 
-  const [monthBatches, maintenanceTasks, scheduledLogs, templateBatches] =
+  const [monthBatches, maintenanceTasks, scheduledLogs, templateBatches, commentBatches] =
     await Promise.all([
       Promise.all(months.map((m) => getMonthCompletions(kv, m))),
       includeMaintenance
@@ -87,6 +88,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
             })
           )
         : Promise.resolve([]),
+      includeDaily
+        ? Promise.all(months.map((m) => getMonthComments(kv, m)))
+        : Promise.resolve([]),
     ]);
 
   const allCompletions = monthBatches.flat();
@@ -103,6 +107,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     maintenanceTasks: includeMaintenance ? (maintenanceTasks ?? []) : undefined,
     scheduledLogs: includeScheduled ? (scheduledLogs ?? []) : undefined,
     templateLogs: includeTemplate ? templateBatches.flat() : undefined,
+    taskComments: includeDaily ? commentBatches.flat() : undefined,
     filters: {
       from,
       to,

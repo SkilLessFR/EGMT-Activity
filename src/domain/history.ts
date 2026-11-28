@@ -13,6 +13,7 @@ import type {
   MaintenanceTask,
   MaintenanceWindow,
   ScheduledMaintenanceLog,
+  TaskComment,
   TaskCompletion,
   TemplateLogEntry,
 } from "../shared/types";
@@ -32,6 +33,7 @@ export interface BuildHistoryInput {
   maintenanceTasks?: MaintenanceTask[];
   scheduledLogs?: ScheduledMaintenanceLog[];
   templateLogs?: TemplateLogEntry[];
+  taskComments?: TaskComment[];
   filters: HistoryFilterOptions;
 }
 
@@ -283,6 +285,7 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
     maintenanceTasks,
     scheduledLogs,
     templateLogs,
+    taskComments,
     filters,
   } = input;
   const category = filters.category ?? "ALL";
@@ -360,6 +363,36 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
         status: "Completed",
         ...(entry.photos && entry.photos.length > 0
           ? { photos: entry.photos }
+          : {}),
+      });
+    }
+  }
+
+  if (
+    (category === "ALL" || category === "DAILY") &&
+    Array.isArray(taskComments)
+  ) {
+    for (const c of taskComments) {
+      const occTimeMatch = /^daily:[^:]+:\d{4}-\d{2}-\d{2}:(\d{2}:\d{2})$/.exec(
+        c.occurrenceId
+      );
+      const scheduledTime = occTimeMatch
+        ? occTimeMatch[1]
+        : getBucharestTime(new Date(c.createdAt));
+      const msgPart = c.message ? `Comment: ${c.message}` : "Comment (photo)";
+      items.push({
+        id: `comment:${c.id}`,
+        occurrenceId: c.occurrenceId,
+        taskId: c.taskId,
+        taskType: "DAILY",
+        taskTitle: `${c.taskTitle} · ${msgPart}`,
+        scheduledDate: c.scheduledDate,
+        scheduledTime,
+        completedBy: c.author,
+        completedAt: c.createdAt,
+        status: "Completed",
+        ...(c.photoDataUrl
+          ? { photos: [{ dataUrl: c.photoDataUrl, label: "Comment Photo" }] }
           : {}),
       });
     }
