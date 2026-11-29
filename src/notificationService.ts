@@ -11,7 +11,7 @@ export interface IosPwaStatus {
 
 export const NOTIFICATION_PREF_KEY = "egmt_activity_notifications_enabled";
 export const WORK_PHONE_IDENTITY_KEY = "egmt_activity_work_phone_identity";
-export const WORK_PHONE_PIN = "12235";
+export const WORK_PHONE_PIN = "2026";
 
 export function isMobileDevice(): boolean {
   if (typeof navigator === "undefined") return false;
