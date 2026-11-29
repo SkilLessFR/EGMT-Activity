@@ -10,6 +10,7 @@ export const KV_KEYS = {
   maintenanceTasks: "config:maintenance-tasks",
   scheduledItems: "config:scheduled-maintenance-items",
   scheduledLogs: "log:scheduled-maintenance-changes",
+  pushSubscriptions: "push:subscriptions",
   syncVersion: "sync:version",
 } as const;
 

@@ -4,15 +4,31 @@ import { DailyTasksView } from "./components/DailyTasksView";
 import { DowntimeView } from "./components/DowntimeView";
 import { Header, type AppSection } from "./components/Header";
 import { HistoryView } from "./components/HistoryView";
+import { NotificationsModal } from "./components/NotificationsModal";
 import { RosterModal } from "./components/RosterModal";
 import { ScheduledMaintenanceView } from "./components/ScheduledMaintenanceView";
 import { ToastProvider } from "./components/ui/Toast";
+import { useTaskNotifications } from "./hooks/useTaskNotifications";
+import {
+  getNotificationDeviceRole,
+  getNotificationPermission,
+  NOTIFICATION_PREF_KEY,
+} from "./notificationService";
 import { getBucharestDate } from "./shared/timezone";
 import type { RosterData } from "./shared/types";
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>("daily");
   const [rosterModalOpen, setRosterModalOpen] = useState(false);
+  const [notificationsModalOpen, setNotificationsModalOpen] = useState(false);
+  const [notifRefreshTick, setNotifRefreshTick] = useState(0);
+
+  useTaskNotifications(notifRefreshTick);
+
+  const notificationsActive =
+    getNotificationDeviceRole() !== "ineligible" &&
+    getNotificationPermission() === "granted" &&
+    localStorage.getItem(NOTIFICATION_PREF_KEY) !== "false";
 
   const currentMonthKey = getBucharestDate().slice(0, 7);
   const [rosterCache, setRosterCache] = useState<Record<string, RosterData | null>>({});
@@ -52,6 +68,8 @@ export default function App() {
           roster={currentRoster}
           rosterMonthKey={currentMonthKey}
           onOpenRosterModal={() => setRosterModalOpen(true)}
+          onOpenNotificationsModal={() => setNotificationsModalOpen(true)}
+          notificationsActive={notificationsActive}
         />
 
         <main className="mx-auto max-w-6xl px-4 pb-24 pt-3 sm:px-6 sm:pt-5 md:pb-12">
@@ -83,6 +101,12 @@ export default function App() {
           onClose={() => setRosterModalOpen(false)}
           currentRoster={currentRoster}
           onRosterUploaded={handleRosterUploaded}
+        />
+
+        <NotificationsModal
+          isOpen={notificationsModalOpen}
+          onClose={() => setNotificationsModalOpen(false)}
+          onStatusChange={() => setNotifRefreshTick((t) => t + 1)}
         />
       </div>
     </ToastProvider>

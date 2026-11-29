@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Bell,
   CalendarClock,
   ClipboardCheck,
   History,
@@ -24,6 +25,8 @@ interface HeaderProps {
   roster: RosterData | null;
   rosterMonthKey: string;
   onOpenRosterModal: () => void;
+  onOpenNotificationsModal: () => void;
+  notificationsActive: boolean;
 }
 
 function getActiveShiftsAtTime(hours: number): { primary: Shift; midActive: boolean } {
@@ -57,6 +60,8 @@ export function Header({
   roster,
   rosterMonthKey,
   onOpenRosterModal,
+  onOpenNotificationsModal,
+  notificationsActive,
 }: HeaderProps) {
   const [nowParts, setNowParts] = useState(() => getBucharestNowParts());
 
@@ -168,6 +173,26 @@ export function Header({
               <span className="hidden sm:inline">
                 {roster ? `${roster.employees.length} Staff` : "Load Roster"}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenNotificationsModal}
+              aria-label="Notifications"
+              title="Notifications (Desktop & Work Phone)"
+              className={`relative inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                notificationsActive
+                  ? "text-emerald-300 hover:bg-white/[0.06]"
+                  : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+              }`}
+            >
+              <Bell className="h-3.5 w-3.5" />
+              {notificationsActive && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                  aria-hidden="true"
+                />
+              )}
             </button>
 
             <button
