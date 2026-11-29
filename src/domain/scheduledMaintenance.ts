@@ -275,7 +275,10 @@ export function generateScheduledDailyOccurrences(params: {
       : item.targetShift ?? inferredShift;
     const scheduledTime = completedOnSelected
       ? (lastLogTime ?? item.scheduledTime ?? defaultScheduledTimeForShift(targetShift))
-      : (item.scheduledTime ?? lastLogTime ?? defaultScheduledTimeForShift(targetShift));
+      : (item.scheduledTime ??
+          (targetShift === "N"
+            ? defaultScheduledTimeForShift("N")
+            : (lastLogTime ?? defaultScheduledTimeForShift(targetShift))));
     const occurrenceId = `scheduled:${item.id}:${selectedDate}`;
 
     const completion: TaskCompletion | null = completedOnSelected

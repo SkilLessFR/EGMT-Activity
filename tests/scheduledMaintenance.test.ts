@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ROULETTE_ITEMS,
   computeScheduledMaintenanceStatus,
+  generateScheduledDailyOccurrences,
 } from "../src/domain/scheduledMaintenance";
 import type { ScheduledMaintenanceLog } from "../src/shared/types";
 
@@ -67,5 +68,40 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
     );
     expect(redRes.status).toBe("red");
     expect(redRes.daysRemaining).toBe(-1);
+  });
+
+  it("defaults Night shift scheduled items without explicit scheduledTime to 00:00 instead of lastLogTime", () => {
+    const diceItem = {
+      ...DEFAULT_ROULETTE_ITEMS[0],
+      id: "dice-1",
+      name: "Dice 1",
+      category: "Dice Change",
+      cycleDays: 5,
+      targetShift: "N" as const,
+    };
+    const logs: ScheduledMaintenanceLog[] = [
+      {
+        id: "log-prev",
+        itemId: "dice-1",
+        itemName: "Dice 1",
+        location: "Afi",
+        // 23:15 Bucharest time on Nov 25 (UTC+2)
+        changedAt: "2026-11-25T21:15:00.000Z",
+        changedBy: "Alex P",
+        createdAt: "2026-11-25T21:15:00.000Z",
+      },
+    ];
+
+    const occs = generateScheduledDailyOccurrences({
+      items: [diceItem],
+      logs,
+      selectedDate: "2026-11-30",
+      nowDate: "2026-11-30",
+      nowTime: "00:10",
+    });
+
+    expect(occs).toHaveLength(1);
+    expect(occs[0].targetShift).toBe("N");
+    expect(occs[0].scheduledTime).toBe("00:00");
   });
 });
