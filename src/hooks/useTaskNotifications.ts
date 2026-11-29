@@ -4,13 +4,12 @@ import {
   fetchDailyTasks,
   fetchScheduledMaintenance,
 } from "../api/client";
-import {
-  filterOccurrencesForShiftTab,
-  generateDailyOccurrences,
-  getCurrentShiftTab,
-  parseTimeToMinutes,
-} from "../domain/dailySchedule";
+import { generateDailyOccurrences } from "../domain/dailySchedule";
 import { generateScheduledDailyOccurrences } from "../domain/scheduledMaintenance";
+import {
+  evaluateTaskReminders,
+  getReminderEvaluationDates,
+} from "../domain/taskReminders";
 import {
   getNotificationDeviceRole,
   getNotificationPermission,
@@ -28,7 +27,7 @@ function getNotifiedSet(): Set<string> {
     const raw = localStorage.getItem(NOTIFIED_OCCURRENCES_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.slice(-200)) : new Set();
+    return Array.isArray(parsed) ? new Set(parsed.slice(-300)) : new Set();
   } catch {
     return new Set();
   }
@@ -38,7 +37,7 @@ function saveNotifiedSet(set: Set<string>): void {
   try {
     localStorage.setItem(
       NOTIFIED_OCCURRENCES_KEY,
-      JSON.stringify(Array.from(set).slice(-200))
+      JSON.stringify(Array.from(set).slice(-300))
     );
   } catch {
     // Non-blocking
@@ -54,7 +53,6 @@ export function useTaskNotifications(refreshTick: number): void {
     const alertsPref = localStorage.getItem(NOTIFICATION_PREF_KEY);
     if (alertsPref === "false") return;
 
-    // Ensure Web Push subscription stays synced for eligible devices
     getPushSubscription()
       .then((sub) => {
         if (sub) {
@@ -73,50 +71,51 @@ export function useTaskNotifications(refreshTick: number): void {
 
       try {
         const now = getBucharestNowParts();
-        const [tasks, completions, scheduled] = await Promise.all([
+        const evalDates = getReminderEvaluationDates(now.date);
+
+        const [tasks, scheduled, ...completionBatches] = await Promise.all([
           fetchDailyTasks(),
-          fetchCompletions({ date: now.date }),
           fetchScheduledMaintenance(),
+          ...evalDates.map((d) => fetchCompletions({ date: d })),
         ]);
         if (cancelled) return;
 
-        const daily = generateDailyOccurrences({
-          tasks,
-          selectedDate: now.date,
-          completions,
+        const completions = completionBatches.flat();
+        const allOccs = evalDates.flatMap((evalDate) => [
+          ...generateDailyOccurrences({
+            tasks,
+            selectedDate: evalDate,
+            completions,
+            nowDate: now.date,
+            nowTime: now.time,
+          }),
+          ...generateScheduledDailyOccurrences({
+            items: scheduled.items,
+            logs: scheduled.logs,
+            selectedDate: evalDate,
+            nowDate: now.date,
+            nowTime: now.time,
+          }),
+        ]);
+
+        const reminders = evaluateTaskReminders({
+          occurrences: allOccs,
           nowDate: now.date,
           nowTime: now.time,
-        });
-        const sched = generateScheduledDailyOccurrences({
-          items: scheduled.items,
-          logs: scheduled.logs,
-          selectedDate: now.date,
-          nowDate: now.date,
-          nowTime: now.time,
+          toleranceMinutes: 2,
         });
 
-        const activeTab = getCurrentShiftTab(now.time);
-        const shiftOccs = filterOccurrencesForShiftTab(
-          [...daily, ...sched],
-          activeTab
-        );
-
-        const nowMins = parseTimeToMinutes(now.time);
         const notified = getNotifiedSet();
         let changed = false;
 
-        for (const occ of shiftOccs) {
-          if (occ.status === "completed") continue;
-          const schedMins = parseTimeToMinutes(occ.scheduledTime);
-          const diff = nowMins - schedMins;
-          if (diff >= 0 && diff <= 5 && !notified.has(occ.occurrenceId)) {
-            notified.add(occ.occurrenceId);
-            changed = true;
-            await showAppNotification(`Task Due · ${occ.scheduledTime}`, {
-              body: occ.taskTitle,
-              tag: `task-${occ.occurrenceId}`,
-            });
-          }
+        for (const r of reminders) {
+          if (notified.has(r.dedupKey)) continue;
+          notified.add(r.dedupKey);
+          changed = true;
+          await showAppNotification(r.title, {
+            body: r.body,
+            tag: r.dedupKey,
+          });
         }
 
         if (changed) {

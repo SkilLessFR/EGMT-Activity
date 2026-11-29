@@ -2,6 +2,10 @@ import type { PagesFunction } from "@cloudflare/workers-types";
 import { generateDailyOccurrences } from "../../src/domain/dailySchedule";
 import { generateScheduledDailyOccurrences } from "../../src/domain/scheduledMaintenance";
 import {
+  evaluateTaskReminders,
+  getReminderEvaluationDates,
+} from "../../src/domain/taskReminders";
+import {
   getBucharestDate,
   getBucharestTime,
   getPreviousCalendarDate,
@@ -86,39 +90,48 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     });
   }
 
-  const monthKey = nowDate.slice(0, 7);
-  const [dailyTasksRaw, scheduledItemsRaw, scheduledLogsRaw, completions] =
+  const evalDates = getReminderEvaluationDates(nowDate);
+  const monthKeys = Array.from(new Set(evalDates.map((d) => d.slice(0, 7))));
+  const [dailyTasksRaw, scheduledItemsRaw, scheduledLogsRaw, ...completionBatches] =
     await Promise.all([
       kv.get<DailyTask[]>(KV_KEYS.dailyTasks, "json"),
       kv.get<ScheduledMaintenanceItem[]>(KV_KEYS.scheduledItems, "json"),
       kv.get<ScheduledMaintenanceLog[]>(KV_KEYS.scheduledLogs, "json"),
-      getMonthCompletions(kv, monthKey),
+      ...monthKeys.map((m) => getMonthCompletions(kv, m)),
     ]);
 
-  const dailyOccs = generateDailyOccurrences({
-    tasks: Array.isArray(dailyTasksRaw) ? dailyTasksRaw : [],
-    selectedDate: nowDate,
-    completions,
-    nowDate,
-    nowTime,
-  });
-  const scheduledOccs = generateScheduledDailyOccurrences({
-    items: Array.isArray(scheduledItemsRaw) ? scheduledItemsRaw : [],
-    logs: Array.isArray(scheduledLogsRaw) ? scheduledLogsRaw : [],
-    selectedDate: nowDate,
-    nowDate,
-    nowTime,
-  });
+  const completions = completionBatches.flat();
+  const dailyTasks = Array.isArray(dailyTasksRaw) ? dailyTasksRaw : [];
+  const scheduledItems = Array.isArray(scheduledItemsRaw) ? scheduledItemsRaw : [];
+  const scheduledLogs = Array.isArray(scheduledLogsRaw) ? scheduledLogsRaw : [];
 
-  const allOccs = [...dailyOccs, ...scheduledOccs];
-  const dueNowMatches = allOccs.filter(
-    (occ) =>
-      occ.status !== "completed" &&
-      (occ.scheduledTime === nowTime || occ.scheduledTime === prevTime)
-  );
+  const allOccs = evalDates.flatMap((evalDate) => [
+    ...generateDailyOccurrences({
+      tasks: dailyTasks,
+      selectedDate: evalDate,
+      completions,
+      nowDate,
+      nowTime,
+    }),
+    ...generateScheduledDailyOccurrences({
+      items: scheduledItems,
+      logs: scheduledLogs,
+      selectedDate: evalDate,
+      nowDate,
+      nowTime,
+    }),
+  ]);
+
+  const reminders = evaluateTaskReminders({
+    occurrences: allOccs,
+    nowDate,
+    nowTime,
+    toleranceMinutes: 1,
+  });
 
   const results: Array<{
-    occurrenceId: string;
+    dedupKey: string;
+    kind: string;
     title: string;
     skipped?: boolean;
     delivered?: number;
@@ -126,24 +139,25 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }> = [];
   const allExpired = new Set<string>();
 
-  for (const occ of dueNowMatches) {
-    const dedupKey = `dedup:push:${occ.occurrenceId}`;
-    const alreadySent = await kv.get(dedupKey, "text");
+  for (const r of reminders) {
+    const kvDedupKey = `dedup:push:${r.dedupKey}`;
+    const alreadySent = await kv.get(kvDedupKey, "text");
     if (alreadySent) {
       results.push({
-        occurrenceId: occ.occurrenceId,
-        title: occ.taskTitle,
+        dedupKey: r.dedupKey,
+        kind: r.kind,
+        title: r.body,
         skipped: true,
       });
       continue;
     }
 
-    await kv.put(dedupKey, now.toISOString(), { expirationTtl: 180 });
+    await kv.put(kvDedupKey, now.toISOString(), { expirationTtl: 600 });
     const dispatchRes = await dispatchWebPushToTargets(subs, {
-      title: `Task Due · ${occ.scheduledTime}`,
-      body: occ.taskTitle,
-      tag: `task-${occ.occurrenceId}`,
-      data: { url: "/", occurrenceId: occ.occurrenceId },
+      title: r.title,
+      body: r.body,
+      tag: r.dedupKey,
+      data: { url: "/", occurrenceId: r.occurrence.occurrenceId },
     });
 
     for (const ep of dispatchRes.expiredEndpoints) {
@@ -151,8 +165,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
 
     results.push({
-      occurrenceId: occ.occurrenceId,
-      title: occ.taskTitle,
+      dedupKey: r.dedupKey,
+      kind: r.kind,
+      title: r.body,
       delivered: dispatchRes.delivered,
       failed: dispatchRes.failed,
     });
@@ -166,7 +181,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     prevTime,
     bucharestDate: nowDate,
     prevDate: getPreviousCalendarDate(nowDate),
-    matchedTasks: dueNowMatches.length,
+    matchedReminders: reminders.length,
     results,
   });
 };
