@@ -40,6 +40,7 @@ import {
   filterExcludedDailyEmployees,
   filterOccurrencesForShiftTab,
   generateDailyOccurrences,
+  getActiveShiftDate,
   getCurrentShiftTab,
   getCurrentShiftWindow,
   getEligibleEmployeesForDailyTask,
@@ -960,7 +961,10 @@ export function DailyTasksView({
 }: DailyTasksViewProps) {
   const { showToast } = useToast();
   const [nowParts, setNowParts] = useState(() => getBucharestNowParts());
-  const [selectedDate, setSelectedDate] = useState(() => getBucharestNowParts().date);
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const initial = getBucharestNowParts();
+    return getActiveShiftDate(initial.date, initial.time);
+  });
 
   const [tasks, setTasks] = useState<DailyTask[]>([]);
   const [scheduledItems, setScheduledItems] = useState<
@@ -1005,8 +1009,15 @@ export function DailyTasksView({
     const timer = window.setInterval(() => {
       const next = getBucharestNowParts();
       setNowParts((prev) => {
-        if (prev.date !== next.date) {
-          setSelectedDate((sel) => (sel === prev.date ? next.date : sel));
+        const prevShiftDate = getActiveShiftDate(prev.date, prev.time);
+        const nextShiftDate = getActiveShiftDate(next.date, next.time);
+        if (prevShiftDate !== nextShiftDate) {
+          setSelectedDate((sel) => (sel === prevShiftDate ? nextShiftDate : sel));
+        }
+        const prevTab = getCurrentShiftTab(prev.time);
+        const nextTab = getCurrentShiftTab(next.time);
+        if (prevTab !== nextTab) {
+          setShiftFilter((curr) => (curr === prevTab ? nextTab : curr));
         }
         return next;
       });
@@ -1017,6 +1028,8 @@ export function DailyTasksView({
   const currentMonthKey = selectedDate.slice(0, 7);
   const prevDate = useMemo(() => getPreviousCalendarDate(selectedDate), [selectedDate]);
   const prevMonthKey = prevDate.slice(0, 7);
+  const nextDate = useMemo(() => getNextCalendarDate(selectedDate), [selectedDate]);
+  const nextMonthKey = nextDate.slice(0, 7);
   const shiftWindow = useMemo(() => getCurrentShiftWindow(nowParts.time), [nowParts.time]);
 
   const loadData = useCallback(async (silent = false) => {
@@ -1028,20 +1041,34 @@ export function DailyTasksView({
       const [
         tasksRes,
         completionsRes,
+        nextCompletionsRes,
         commentsRes,
+        nextCommentsRes,
         scheduledRes,
       ] = await Promise.all([
         fetchDailyTasks(),
         fetchCompletions({ date: selectedDate }),
+        fetchCompletions({ date: nextDate }),
         fetchComments({ date: selectedDate }),
+        fetchComments({ date: nextDate }),
         fetchScheduledMaintenance(),
       ]);
       setTasks(tasksRes);
       setScheduledItems(scheduledRes.items);
       setScheduledLogs(scheduledRes.logs);
-      setCompletions(completionsRes);
+
+      const mergedCompletions = new Map<string, TaskCompletion>();
+      for (const c of completionsRes) mergedCompletions.set(c.id, c);
+      for (const c of nextCompletionsRes) mergedCompletions.set(c.id, c);
+      setCompletions(Array.from(mergedCompletions.values()));
+
+      const mergedComments = new Map<string, TaskComment>();
+      for (const c of commentsRes) mergedComments.set(c.id, c);
+      for (const c of nextCommentsRes) mergedComments.set(c.id, c);
       setComments(
-        [...commentsRes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        Array.from(mergedComments.values()).sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt)
+        )
       );
 
       if (!(currentMonthKey in rosterCache)) {
@@ -1052,12 +1079,28 @@ export function DailyTasksView({
         const rPrev = await fetchRoster(prevMonthKey);
         onRosterLoaded(prevMonthKey, rPrev);
       }
+      if (
+        nextMonthKey !== currentMonthKey &&
+        nextMonthKey !== prevMonthKey &&
+        !(nextMonthKey in rosterCache)
+      ) {
+        const rNext = await fetchRoster(nextMonthKey);
+        onRosterLoaded(nextMonthKey, rNext);
+      }
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [selectedDate, currentMonthKey, prevMonthKey, rosterCache, onRosterLoaded]);
+  }, [
+    selectedDate,
+    nextDate,
+    currentMonthKey,
+    prevMonthKey,
+    nextMonthKey,
+    rosterCache,
+    onRosterLoaded,
+  ]);
 
   useEffect(() => {
     void loadData();
@@ -1072,6 +1115,8 @@ export function DailyTasksView({
   const currentRoster = rosterCache[currentMonthKey] ?? null;
   const previousRoster =
     prevMonthKey === currentMonthKey ? currentRoster : (rosterCache[prevMonthKey] ?? null);
+  const nextRoster =
+    nextMonthKey === currentMonthKey ? currentRoster : (rosterCache[nextMonthKey] ?? null);
 
   const shiftTechnicians = useMemo(() => {
     const activeShift = shiftWindow.primaryShift;
@@ -1128,9 +1173,43 @@ export function DailyTasksView({
     nowParts.time,
   ]);
 
+  const nextDayOccurrences = useMemo(() => {
+    if (shiftFilter !== "N") return [];
+    const daily = generateDailyOccurrences({
+      tasks,
+      selectedDate: nextDate,
+      completions,
+      currentRoster: nextRoster,
+      previousRoster: currentRoster,
+      nowDate: nowParts.date,
+      nowTime: nowParts.time,
+    });
+    const scheduled = generateScheduledDailyOccurrences({
+      items: scheduledItems,
+      logs: scheduledLogs,
+      selectedDate: nextDate,
+      currentRoster: nextRoster,
+      previousRoster: currentRoster,
+      nowDate: nowParts.date,
+      nowTime: nowParts.time,
+    });
+    return [...daily, ...scheduled];
+  }, [
+    shiftFilter,
+    tasks,
+    scheduledItems,
+    scheduledLogs,
+    nextDate,
+    completions,
+    nextRoster,
+    currentRoster,
+    nowParts.date,
+    nowParts.time,
+  ]);
+
   const occurrences = useMemo(
-    () => filterOccurrencesForShiftTab(dayOccurrences, shiftFilter),
-    [dayOccurrences, shiftFilter]
+    () => filterOccurrencesForShiftTab(dayOccurrences, shiftFilter, nextDayOccurrences),
+    [dayOccurrences, shiftFilter, nextDayOccurrences]
   );
 
   const grouped = useMemo(
@@ -1208,9 +1287,13 @@ export function DailyTasksView({
     () => getCurrentShiftTab(nowParts.time),
     [nowParts.time]
   );
+  const activeShiftDate = useMemo(
+    () => getActiveShiftDate(nowParts.date, nowParts.time),
+    [nowParts.date, nowParts.time]
+  );
 
   const isActiveShiftView =
-    shiftFilter === activeShiftTab && selectedDate === nowParts.date;
+    shiftFilter === activeShiftTab && selectedDate === activeShiftDate;
 
   const handleComplete = async (occ: DailyOccurrence, employee: string) => {
     const key = `${occ.occurrenceId}:${employee}`;
@@ -1794,8 +1877,8 @@ export function DailyTasksView({
             </button>
           </div>
 
-          {selectedDate !== nowParts.date && (
-            <Button variant="ghost" onClick={() => setSelectedDate(nowParts.date)}>
+          {selectedDate !== activeShiftDate && (
+            <Button variant="ghost" onClick={() => setSelectedDate(activeShiftDate)}>
               Today
             </Button>
           )}
@@ -1832,7 +1915,6 @@ export function DailyTasksView({
           <div className="inline-flex flex-wrap rounded-lg bg-white/[0.04] p-0.5">
             {(
               [
-                { value: "N_00_06", label: "Night 00 - 06" },
                 { value: "M", label: "Morning" },
                 { value: "A", label: "After" },
                 { value: "N", label: "Night" },

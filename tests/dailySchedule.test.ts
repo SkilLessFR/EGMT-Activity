@@ -5,6 +5,7 @@ import {
   filterOccurrencesForCurrentShift,
   filterOccurrencesForShiftTab,
   generateDailyOccurrences,
+  getActiveShiftDate,
   getActiveShiftsAtTime,
   getCurrentShiftTab,
   getCurrentShiftWindow,
@@ -646,11 +647,15 @@ describe("dailySchedule", () => {
       expect(isDailyTaskScheduledOnDate(task5Days, "2026-11-25")).toBe(true);
     });
 
-    it("splits night shift into N_00_06 (00:00-05:59) and N (22:00-23:59) tabs", () => {
-      expect(getCurrentShiftTab("02:30")).toBe("N_00_06");
-      expect(getCurrentShiftTab("08:00")).toBe("M");
+    it("keeps night shift continuous across 22:00-05:59 on the start date and rolls over at 06:00", () => {
+      expect(getCurrentShiftTab("02:30")).toBe("N");
+      expect(getCurrentShiftTab("06:00")).toBe("M");
       expect(getCurrentShiftTab("16:00")).toBe("A");
       expect(getCurrentShiftTab("22:30")).toBe("N");
+
+      expect(getActiveShiftDate("2026-12-04", "00:41")).toBe("2026-12-03");
+      expect(getActiveShiftDate("2026-12-04", "05:59")).toBe("2026-12-03");
+      expect(getActiveShiftDate("2026-12-04", "06:00")).toBe("2026-12-04");
 
       const sampleTasks: DailyTask[] = [
         makeTask({ id: "n-early", targetShift: "N", times: ["03:00"] }),
@@ -661,24 +666,26 @@ describe("dailySchedule", () => {
         makeTask({ id: "all-late", targetShift: "ALL_ACTIVE", times: ["23:00"] }),
       ];
 
-      const occs = generateDailyOccurrences({
+      const dec3Occs = generateDailyOccurrences({
         tasks: sampleTasks,
-        selectedDate: "2026-11-28",
+        selectedDate: "2026-12-03",
         completions: [],
-        nowDate: "2026-11-28",
-        nowTime: "10:00",
+        nowDate: "2026-12-04",
+        nowTime: "00:41",
+      });
+      const dec4Occs = generateDailyOccurrences({
+        tasks: sampleTasks,
+        selectedDate: "2026-12-04",
+        completions: [],
+        nowDate: "2026-12-04",
+        nowTime: "00:41",
       });
 
-      expect(filterOccurrencesForShiftTab(occs, "N_00_06").map((o) => o.taskId)).toEqual([
-        "n-early",
-        "all-early",
-      ]);
-      expect(filterOccurrencesForShiftTab(occs, "M").map((o) => o.taskId)).toEqual(["m-task"]);
-      expect(filterOccurrencesForShiftTab(occs, "A").map((o) => o.taskId)).toEqual(["a-task"]);
-      expect(filterOccurrencesForShiftTab(occs, "N").map((o) => o.taskId)).toEqual([
-        "n-late",
-        "all-late",
-      ]);
+      expect(filterOccurrencesForShiftTab(dec3Occs, "M").map((o) => o.taskId)).toEqual(["m-task"]);
+      expect(filterOccurrencesForShiftTab(dec3Occs, "A").map((o) => o.taskId)).toEqual(["a-task"]);
+      expect(
+        filterOccurrencesForShiftTab(dec3Occs, "N", dec4Occs).map((o) => o.taskId)
+      ).toEqual(["n-late", "all-late", "n-early", "all-early"]);
     });
   });
 });
