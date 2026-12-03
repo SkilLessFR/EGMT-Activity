@@ -195,3 +195,27 @@ export function getMonthsInRange(from: string, to: string): string[] {
   }
   return months;
 }
+
+/**
+ * Converts a YYYY-MM-DD date and HH:MM (24h) wall-clock time in Europe/Bucharest
+ * into a UTC ISO-8601 timestamp string.
+ */
+export function bucharestDateTimeToIso(
+  dateStr: string,
+  timeHHMM: string
+): string {
+  const targetMs = Date.parse(`${dateStr}T${timeHHMM}:00Z`);
+  if (Number.isNaN(targetMs)) {
+    return new Date().toISOString();
+  }
+
+  let utcMs = targetMs;
+  for (let i = 0; i < 2; i++) {
+    const parts = getBucharestNowParts(new Date(utcMs));
+    const renderedMs = Date.parse(`${parts.date}T${parts.time}:00Z`);
+    const diffMs = targetMs - renderedMs;
+    if (diffMs === 0) break;
+    utcMs += diffMs;
+  }
+  return new Date(utcMs).toISOString();
+}

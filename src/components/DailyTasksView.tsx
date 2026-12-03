@@ -30,11 +30,14 @@ import {
   logScheduledMaintenanceChange,
   updateCompletionEmployee,
   updateDailyTask,
+  updateScheduledMaintenanceLog,
 } from "../api/client";
+import { ADMIN_PIN } from "./AdminPinModal";
 import { compressImageToDataUrl } from "../utils/image";
 import {
   DAILY_TASK_CATEGORIES,
   type DailyShiftTab,
+  filterExcludedDailyEmployees,
   filterOccurrencesForShiftTab,
   generateDailyOccurrences,
   getCurrentShiftTab,
@@ -48,9 +51,11 @@ import { generateScheduledDailyOccurrences } from "../domain/scheduledMaintenanc
 import { useRealtimeSync } from "../hooks/useRealtimeSync";
 import { TemplateLogModal } from "./TemplateLogModal";
 import {
+  bucharestDateTimeToIso,
   formatBucharestDateTime,
   formatDisplayDate,
   getBucharestNowParts,
+  getBucharestTime,
   getNextCalendarDate,
   getPreviousCalendarDate,
 } from "../shared/timezone";
@@ -81,6 +86,7 @@ interface DailyTasksViewProps {
   rosterCache: Record<string, RosterData | null>;
   onRosterLoaded: (monthKey: string, roster: RosterData | null) => void;
   onOpenRosterModal: () => void;
+  isAdmin?: boolean;
 }
 
 const TARGET_SHIFT_OPTIONS: Array<{ value: TargetShift; label: string; short: string }> = [
@@ -950,6 +956,7 @@ export function DailyTasksView({
   rosterCache,
   onRosterLoaded,
   onOpenRosterModal,
+  isAdmin = false,
 }: DailyTasksViewProps) {
   const { showToast } = useToast();
   const [nowParts, setNowParts] = useState(() => getBucharestNowParts());
@@ -970,6 +977,13 @@ export function DailyTasksView({
   const [notOnShiftKey, setNotOnShiftKey] = useState<string | null>(null);
   const notOnShiftTimerRef = useRef<number | null>(null);
   const [commentTarget, setCommentTarget] = useState<DailyOccurrence | null>(null);
+  const [adminTimeTarget, setAdminTimeTarget] = useState<{
+    occ: DailyOccurrence;
+    employee: string;
+    mode: "complete" | "overwrite";
+  } | null>(null);
+  const [adminTimeValue, setAdminTimeValue] = useState("08:00");
+  const [adminSubmitting, setAdminSubmitting] = useState(false);
 
   const [manageModalOpen, setManageModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -1201,6 +1215,14 @@ export function DailyTasksView({
   const handleComplete = async (occ: DailyOccurrence, employee: string) => {
     const key = `${occ.occurrenceId}:${employee}`;
 
+    if (isAdmin) {
+      setAdminTimeTarget({ occ, employee, mode: "complete" });
+      setAdminTimeValue(
+        selectedDate === nowParts.date ? nowParts.time : occ.scheduledTime
+      );
+      return;
+    }
+
     if (!isActiveShiftView) {
       setNotOnShiftKey(key);
       if (notOnShiftTimerRef.current !== null) {
@@ -1339,6 +1361,122 @@ export function DailyTasksView({
     }
   };
 
+  const handleAdminOverwriteClick = (occ: DailyOccurrence, employee: string) => {
+    setAdminTimeTarget({ occ, employee, mode: "overwrite" });
+    setAdminTimeValue(
+      occ.completion
+        ? getBucharestTime(new Date(occ.completion.completedAt))
+        : occ.scheduledTime
+    );
+  };
+
+  const handleAdminTimeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminTimeTarget) return;
+    if (!/^\d{2}:\d{2}$/.test(adminTimeValue)) {
+      showToast({
+        tone: "error",
+        title: "Invalid time",
+        description: "Enter a valid 24h time (HH:MM).",
+      });
+      return;
+    }
+
+    const { occ, employee, mode } = adminTimeTarget;
+    const completedAtIso = bucharestDateTimeToIso(
+      occ.scheduledDate,
+      adminTimeValue
+    );
+    setAdminSubmitting(true);
+
+    try {
+      if (occ.source === "SCHEDULED" && occ.scheduledItemId) {
+        if (mode === "overwrite" && occ.completion) {
+          const updatedLog = await updateScheduledMaintenanceLog({
+            id: occ.completion.id,
+            changedBy: employee,
+            changedAt: completedAtIso,
+            adminPin: ADMIN_PIN,
+          });
+          setScheduledLogs((prev) =>
+            prev
+              .map((l) => (l.id === updatedLog.id ? updatedLog : l))
+              .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
+          );
+          showToast({
+            tone: "success",
+            title: "Scheduled change overwritten",
+            description: `${occ.taskTitle} · ${employee} at ${adminTimeValue}`,
+          });
+        } else {
+          const createdLog = await logScheduledMaintenanceChange({
+            itemId: occ.scheduledItemId,
+            changedBy: employee,
+            changedAt: completedAtIso,
+          });
+          setScheduledLogs((prev) =>
+            [createdLog, ...prev].sort((a, b) =>
+              b.changedAt.localeCompare(a.changedAt)
+            )
+          );
+          showToast({
+            tone: "success",
+            title: "Scheduled change logged (Admin)",
+            description: `${occ.taskTitle} · ${employee} at ${adminTimeValue}`,
+          });
+        }
+      } else if (mode === "overwrite" && occ.completion) {
+        const updated = await updateCompletionEmployee({
+          monthKey: occ.scheduledDate.slice(0, 7),
+          id: occ.completion.id,
+          completedBy: employee,
+          completedAt: completedAtIso,
+          adminPin: ADMIN_PIN,
+        });
+        setCompletions((prev) =>
+          prev.map((c) => (c.id === updated.id ? updated : c))
+        );
+        showToast({
+          tone: "success",
+          title: "Completion overwritten",
+          description: `${occ.taskTitle} · ${employee} at ${adminTimeValue}`,
+        });
+      } else {
+        const saved = await createCompletion({
+          occurrenceId: occ.occurrenceId,
+          taskId: occ.taskId,
+          taskType: "DAILY",
+          taskTitle: occ.taskTitle,
+          scheduledDate: occ.scheduledDate,
+          scheduledTime: occ.scheduledTime,
+          completedBy: employee,
+          completedAt: completedAtIso,
+          adminPin: ADMIN_PIN,
+        });
+        setCompletions((prev) => {
+          const filtered = prev.filter(
+            (c) => c.occurrenceId !== saved.occurrenceId
+          );
+          return [...filtered, saved];
+        });
+        showToast({
+          tone: "success",
+          title: "Task completed (Admin)",
+          description: `${occ.taskTitle} · ${employee} at ${adminTimeValue}`,
+        });
+      }
+      setAdminTimeTarget(null);
+    } catch (err) {
+      showToast({
+        tone: "error",
+        title: "Admin action failed",
+        description: getErrorMessage(err),
+      });
+    } finally {
+      setAdminSubmitting(false);
+    }
+  };
+
   const renderOccurrenceRow = (occ: DailyOccurrence) => {
     const isCompleted = occ.status === "completed" && occ.completion !== null;
     const occComments = commentsByOccurrence.get(occ.occurrenceId) ?? [];
@@ -1398,101 +1536,152 @@ export function DailyTasksView({
 
           {isCompleted && occ.completion ? (
             <div className="mt-1.5 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-300/80">
-                <Check className="h-3 w-3 shrink-0" />
-                <span>{occ.completion.completedBy}</span>
-                <span className="text-zinc-600">·</span>
-                <span className="font-mono tabular-nums">
-                  {formatBucharestDateTime(occ.completion.completedAt).slice(11, 16)}
-                </span>
-              </div>
-              {(() => {
-                if (occ.source === "SCHEDULED") return null;
-                const completedMs = Date.parse(occ.completion.completedAt);
-                const remainingMs = 30 * 60 * 1000 - (Date.now() - completedMs);
-                if (Number.isNaN(remainingMs) || remainingMs <= 0) return null;
-                const remainingMins = Math.ceil(remainingMs / 60_000);
-                const otherEmployees = occ.eligibleEmployees.filter(
-                  (emp) => emp !== occ.completion!.completedBy
-                );
-                if (otherEmployees.length === 0) return null;
-                return (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[10px] text-zinc-500">
-                      Switch ({remainingMins}m):
+              {isAdmin ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAdminOverwriteClick(occ, occ.completion!.completedBy)
+                    }
+                    title="Admin: click to overwrite completion hour"
+                    className="inline-flex items-center gap-1.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 transition hover:border-amber-400/50 hover:bg-amber-500/10 hover:text-amber-200"
+                  >
+                    <Check className="h-3 w-3 shrink-0" />
+                    <span>{occ.completion.completedBy}</span>
+                    <span className="text-zinc-500">·</span>
+                    <span className="font-mono tabular-nums">
+                      {formatBucharestDateTime(occ.completion.completedAt).slice(11, 16)}
                     </span>
-                    {otherEmployees.map((emp) => {
-                      const switchKey = `switch:${occ.occurrenceId}:${emp}`;
-                      const busy = submittingKey === switchKey;
+                  </button>
+                  {(occ.eligibleEmployees.length > 0
+                    ? occ.eligibleEmployees
+                    : currentRoster
+                      ? filterExcludedDailyEmployees(currentRoster.employees)
+                      : []
+                  )
+                    .filter((emp) => emp !== occ.completion!.completedBy)
+                    .map((emp) => (
+                      <button
+                        key={emp}
+                        type="button"
+                        onClick={() => handleAdminOverwriteClick(occ, emp)}
+                        title={`Admin: overwrite completion to ${emp}`}
+                        className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-amber-400/50 hover:text-amber-200"
+                      >
+                        <span>{emp}</span>
+                      </button>
+                    ))}
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 text-[11px] text-emerald-300/80">
+                    <Check className="h-3 w-3 shrink-0" />
+                    <span>{occ.completion.completedBy}</span>
+                    <span className="text-zinc-600">·</span>
+                    <span className="font-mono tabular-nums">
+                      {formatBucharestDateTime(occ.completion.completedAt).slice(11, 16)}
+                    </span>
+                  </div>
+                  {(() => {
+                    if (occ.source === "SCHEDULED") return null;
+                    const completedMs = Date.parse(occ.completion.completedAt);
+                    const remainingMs = 30 * 60 * 1000 - (Date.now() - completedMs);
+                    if (Number.isNaN(remainingMs) || remainingMs <= 0) return null;
+                    const remainingMins = Math.ceil(remainingMs / 60_000);
+                    const otherEmployees = occ.eligibleEmployees.filter(
+                      (emp) => emp !== occ.completion!.completedBy
+                    );
+                    if (otherEmployees.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[10px] text-zinc-500">
+                          Switch ({remainingMins}m):
+                        </span>
+                        {otherEmployees.map((emp) => {
+                          const switchKey = `switch:${occ.occurrenceId}:${emp}`;
+                          const busy = submittingKey === switchKey;
+                          return (
+                            <button
+                              key={emp}
+                              type="button"
+                              disabled={submittingKey !== null}
+                              onClick={() =>
+                                void handleSwitchCompletedEmployee(occ, emp)
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                            >
+                              {busy && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                              <span>{emp}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="mt-1.5">
+              {(() => {
+                const employeesToShow =
+                  occ.eligibleEmployees.length > 0
+                    ? occ.eligibleEmployees
+                    : isAdmin && currentRoster
+                      ? filterExcludedDailyEmployees(currentRoster.employees)
+                      : [];
+                if (employeesToShow.length === 0) {
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                      <span>
+                        {currentRoster
+                          ? "No technicians scheduled on this shift at this time."
+                          : "No monthly roster loaded for this date."}
+                      </span>
+                      {!currentRoster && (
+                        <button
+                          type="button"
+                          onClick={onOpenRosterModal}
+                          className="text-zinc-200 underline-offset-2 hover:underline"
+                        >
+                          Load Roster →
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <div className="flex flex-wrap gap-1.5">
+                    {employeesToShow.map((emp) => {
+                      const key = `${occ.occurrenceId}:${emp}`;
+                      const busy = submittingKey === key;
+                      const isNotOnShift = notOnShiftKey === key;
                       return (
                         <button
                           key={emp}
                           type="button"
                           disabled={submittingKey !== null}
-                          onClick={() =>
-                            void handleSwitchCompletedEmployee(occ, emp)
-                          }
-                          className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                          onClick={() => void handleComplete(occ, emp)}
+                          className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 ${
+                            isNotOnShift
+                              ? "border-red-500/60 bg-red-500/15 text-red-300"
+                              : "border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+                          }`}
                         >
-                          {busy && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                          <span>{emp}</span>
+                          {busy ? (
+                            <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
+                          ) : isNotOnShift ? (
+                            <AlertCircle className="h-3 w-3 text-red-400" />
+                          ) : (
+                            <Check className="h-3 w-3 text-zinc-500" />
+                          )}
+                          <span>{isNotOnShift ? "Not on shift" : emp}</span>
                         </button>
                       );
                     })}
                   </div>
                 );
               })()}
-            </div>
-          ) : (
-            <div className="mt-1.5">
-              {occ.eligibleEmployees.length === 0 ? (
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-                  <span>
-                    {currentRoster
-                      ? "No technicians scheduled on this shift at this time."
-                      : "No monthly roster loaded for this date."}
-                  </span>
-                  {!currentRoster && (
-                    <button
-                      type="button"
-                      onClick={onOpenRosterModal}
-                      className="text-zinc-200 underline-offset-2 hover:underline"
-                    >
-                      Load Roster →
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {occ.eligibleEmployees.map((emp) => {
-                    const key = `${occ.occurrenceId}:${emp}`;
-                    const busy = submittingKey === key;
-                    const isNotOnShift = notOnShiftKey === key;
-                    return (
-                      <button
-                        key={emp}
-                        type="button"
-                        disabled={submittingKey !== null}
-                        onClick={() => void handleComplete(occ, emp)}
-                        className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 ${
-                          isNotOnShift
-                            ? "border-red-500/60 bg-red-500/15 text-red-300"
-                            : "border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
-                        }`}
-                      >
-                        {busy ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
-                        ) : isNotOnShift ? (
-                          <AlertCircle className="h-3 w-3 text-red-400" />
-                        ) : (
-                          <Check className="h-3 w-3 text-zinc-500" />
-                        )}
-                        <span>{isNotOnShift ? "Not on shift" : emp}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -1614,6 +1803,10 @@ export function DailyTasksView({
           <Button
             variant="ghost"
             onClick={() => {
+              if (isAdmin) {
+                setManageModalOpen(true);
+                return;
+              }
               setPinInput("");
               setPinError(null);
               setPinModalOpen(true);
@@ -1934,6 +2127,54 @@ export function DailyTasksView({
           setComments((prev) => prev.filter((c) => c.id !== commentId))
         }
       />
+
+      <Modal
+        isOpen={adminTimeTarget !== null}
+        onClose={() => {
+          if (!adminSubmitting) setAdminTimeTarget(null);
+        }}
+        title={
+          adminTimeTarget?.mode === "overwrite"
+            ? "Overwrite Completion Time"
+            : "Complete Task (Admin)"
+        }
+        subtitle={
+          adminTimeTarget
+            ? `${adminTimeTarget.occ.taskTitle} · ${adminTimeTarget.employee}`
+            : undefined
+        }
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={(e) => void handleAdminTimeSubmit(e)} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              What hour was the task completed? ({adminTimeTarget ? formatDisplayDate(adminTimeTarget.occ.scheduledDate) : ""})
+            </label>
+            <Time24Input
+              value={adminTimeValue}
+              onChange={setAdminTimeValue}
+              ariaLabel="Completion hour (24h)"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setAdminTimeTarget(null)}
+              disabled={adminSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={adminSubmitting}>
+              {adminSubmitting
+                ? "Saving..."
+                : adminTimeTarget?.mode === "overwrite"
+                  ? "Overwrite"
+                  : "Save Completion"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

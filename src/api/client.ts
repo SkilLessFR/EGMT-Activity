@@ -259,6 +259,8 @@ export async function updateCompletionEmployee(payload: {
   monthKey: string;
   id: string;
   completedBy: string;
+  completedAt?: string;
+  adminPin?: string;
 }): Promise<TaskCompletion> {
   const res = await requestJson<CreateCompletionResponse>("/api/completions", {
     method: "PUT",
@@ -450,6 +452,22 @@ export async function logScheduledMaintenanceChange(
     "/api/scheduled-maintenance/logs",
     {
       method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+  return data.log;
+}
+
+export async function updateScheduledMaintenanceLog(payload: {
+  id: string;
+  changedBy: string;
+  changedAt?: string;
+  adminPin: string;
+}): Promise<ScheduledMaintenanceLog> {
+  const data = await requestJson<{ log: ScheduledMaintenanceLog }>(
+    "/api/scheduled-maintenance/logs",
+    {
+      method: "PUT",
       body: JSON.stringify(payload),
     }
   );

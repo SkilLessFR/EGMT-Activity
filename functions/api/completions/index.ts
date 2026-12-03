@@ -146,6 +146,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const req = validation.data;
+  const isAdmin = parsed.data.adminPin === ADMIN_PIN;
+  const customCompletedAt =
+    isAdmin &&
+    typeof parsed.data.completedAt === "string" &&
+    !Number.isNaN(Date.parse(parsed.data.completedAt))
+      ? new Date(parsed.data.completedAt).toISOString()
+      : null;
   const monthKey = req.scheduledDate.slice(0, 7);
   const kv = context.env.EGMT_ACTIVIT;
 
@@ -155,7 +162,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       : maintenanceCompletionKey(monthKey, req.occurrenceId, req.completedBy);
 
   const monthMap = await getMonthCompletionsMap(kv, monthKey);
-  if (monthMap[kvKey] !== undefined) {
+  if (monthMap[kvKey] !== undefined && !isAdmin) {
     const message =
       req.taskType === "DAILY"
         ? "This daily task occurrence has already been completed"
@@ -174,7 +181,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       ? { scheduledTime: req.scheduledTime }
       : { window: req.window }),
     completedBy: req.completedBy,
-    completedAt: new Date().toISOString(),
+    completedAt: customCompletedAt ?? new Date().toISOString(),
   };
 
   monthMap[kvKey] = completion;
@@ -187,6 +194,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   return jsonResponse(response, 201);
 };
 
+const ADMIN_PIN = "12235";
 const CORRECTION_WINDOW_MS = 30 * 60 * 1000;
 
 export const onRequestPut: PagesFunction<Env> = async (context) => {
@@ -194,12 +202,15 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     monthKey?: string;
     id?: string;
     completedBy?: string;
+    completedAt?: string;
+    adminPin?: string;
   }>(context.request);
   if (!parsed.ok) {
     return parsed.response;
   }
 
-  const { monthKey, id, completedBy } = parsed.data;
+  const { monthKey, id, completedBy, completedAt, adminPin } = parsed.data;
+  const isAdmin = adminPin === ADMIN_PIN;
   if (!isValidMonthKey(monthKey)) {
     return errorResponse("Invalid monthKey; expected YYYY-MM", 400);
   }
@@ -219,18 +230,28 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   }
 
   const [existingKey, existing] = entry;
-  const elapsedMs = Date.now() - Date.parse(existing.completedAt);
-  if (Number.isNaN(elapsedMs) || elapsedMs > CORRECTION_WINDOW_MS) {
-    return errorResponse(
-      "Correction window (30 minutes) has expired",
-      403
-    );
+  if (!isAdmin) {
+    const elapsedMs = Date.now() - Date.parse(existing.completedAt);
+    if (Number.isNaN(elapsedMs) || elapsedMs > CORRECTION_WINDOW_MS) {
+      return errorResponse(
+        "Correction window (30 minutes) has expired",
+        403
+      );
+    }
   }
+
+  const nextCompletedAt =
+    isAdmin &&
+    typeof completedAt === "string" &&
+    !Number.isNaN(Date.parse(completedAt))
+      ? new Date(completedAt).toISOString()
+      : existing.completedAt;
 
   const nextEmployee = completedBy.trim();
   const updated: TaskCompletion = {
     ...existing,
     completedBy: nextEmployee,
+    completedAt: nextCompletedAt,
   };
 
   if (existing.taskType === "MAINTENANCE") {

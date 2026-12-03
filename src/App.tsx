@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchRoster } from "./api/client";
+import { AdminPinModal } from "./components/AdminPinModal";
 import { DailyTasksView } from "./components/DailyTasksView";
 import { DowntimeView } from "./components/DowntimeView";
 import { Header, type AppSection } from "./components/Header";
@@ -21,6 +22,8 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>("daily");
   const [rosterModalOpen, setRosterModalOpen] = useState(false);
   const [notificationsModalOpen, setNotificationsModalOpen] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [notifRefreshTick, setNotifRefreshTick] = useState(0);
 
   useTaskNotifications(notifRefreshTick);
@@ -70,6 +73,8 @@ export default function App() {
           onOpenRosterModal={() => setRosterModalOpen(true)}
           onOpenNotificationsModal={() => setNotificationsModalOpen(true)}
           notificationsActive={notificationsActive}
+          isAdmin={isAdmin}
+          onOpenAdminModal={() => setAdminModalOpen(true)}
         />
 
         <main className="mx-auto max-w-6xl px-4 pb-24 pt-3 sm:px-6 sm:pt-5 md:pb-12">
@@ -78,6 +83,7 @@ export default function App() {
               rosterCache={rosterCache}
               onRosterLoaded={handleRosterLoaded}
               onOpenRosterModal={() => setRosterModalOpen(true)}
+              isAdmin={isAdmin}
             />
           )}
           {activeSection === "scheduled" && (
@@ -107,6 +113,14 @@ export default function App() {
           isOpen={notificationsModalOpen}
           onClose={() => setNotificationsModalOpen(false)}
           onStatusChange={() => setNotifRefreshTick((t) => t + 1)}
+        />
+
+        <AdminPinModal
+          isOpen={adminModalOpen}
+          isAdmin={isAdmin}
+          onClose={() => setAdminModalOpen(false)}
+          onUnlock={() => setIsAdmin(true)}
+          onLock={() => setIsAdmin(false)}
         />
       </div>
     </ToastProvider>

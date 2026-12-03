@@ -82,6 +82,65 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   return jsonResponse({ log }, 201);
 };
 
+const ADMIN_PIN = "12235";
+
+export const onRequestPut: PagesFunction<Env> = async (context) => {
+  const parsed = await parseJsonBody<{
+    id?: string;
+    changedBy?: string;
+    changedAt?: string;
+    adminPin?: string;
+  }>(context.request);
+  if (!parsed.ok) return parsed.response;
+
+  const { id, changedBy, changedAt, adminPin } = parsed.data;
+  if (adminPin !== ADMIN_PIN) {
+    return errorResponse("Admin PIN required to overwrite log", 403);
+  }
+  if (!isNonEmptyString(id)) {
+    return errorResponse("id is required", 400);
+  }
+  if (!isNonEmptyString(changedBy)) {
+    return errorResponse("changedBy is required", 400);
+  }
+  if (
+    changedAt !== undefined &&
+    (typeof changedAt !== "string" || Number.isNaN(Date.parse(changedAt)))
+  ) {
+    return errorResponse("changedAt must be a valid ISO timestamp", 400);
+  }
+
+  const kv = context.env.EGMT_ACTIVIT;
+  const logsRaw = await kv.get<ScheduledMaintenanceLog[]>(
+    KV_KEYS.scheduledLogs,
+    "json"
+  );
+  const existingLogs = logsRaw ?? [];
+  const idx = existingLogs.findIndex((l) => l.id === id.trim());
+  if (idx === -1) {
+    return errorResponse("Scheduled maintenance log not found", 404);
+  }
+
+  const updated: ScheduledMaintenanceLog = {
+    ...existingLogs[idx],
+    changedBy: changedBy.trim(),
+    ...(typeof changedAt === "string"
+      ? { changedAt: new Date(changedAt).toISOString() }
+      : {}),
+  };
+
+  const nextLogs = existingLogs
+    .map((l, i) => (i === idx ? updated : l))
+    .sort((a, b) => b.changedAt.localeCompare(a.changedAt));
+
+  await Promise.all([
+    kv.put(KV_KEYS.scheduledLogs, JSON.stringify(nextLogs)),
+    bumpSyncVersion(kv),
+  ]);
+
+  return jsonResponse({ log: updated }, 200);
+};
+
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const url = new URL(context.request.url);
   const id = url.searchParams.get("id");

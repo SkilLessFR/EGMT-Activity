@@ -5,6 +5,8 @@ import {
   ClipboardCheck,
   History,
   Moon,
+  Shield,
+  ShieldCheck,
   Sun,
   Users,
   Wrench,
@@ -27,6 +29,8 @@ interface HeaderProps {
   onOpenRosterModal: () => void;
   onOpenNotificationsModal: () => void;
   notificationsActive: boolean;
+  isAdmin: boolean;
+  onOpenAdminModal: () => void;
 }
 
 function getActiveShiftsAtTime(hours: number): { primary: Shift; midActive: boolean } {
@@ -62,6 +66,8 @@ export function Header({
   onOpenRosterModal,
   onOpenNotificationsModal,
   notificationsActive,
+  isAdmin,
+  onOpenAdminModal,
 }: HeaderProps) {
   const [nowParts, setNowParts] = useState(() => getBucharestNowParts());
 
@@ -193,6 +199,25 @@ export function Header({
                   aria-hidden="true"
                 />
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenAdminModal}
+              aria-label={isAdmin ? "Admin Mode Active" : "Admin Access"}
+              title={isAdmin ? "Admin Mode Active (click to manage)" : "Admin Access"}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                isAdmin
+                  ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/20"
+                  : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+              }`}
+            >
+              {isAdmin ? (
+                <ShieldCheck className="h-3.5 w-3.5" />
+              ) : (
+                <Shield className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">{isAdmin ? "Admin" : "Admin"}</span>
             </button>
 
             <button

@@ -112,7 +112,7 @@ function getEmployeesForShiftOnDate(
 
 const DAILY_TASK_EXCLUDED_EMPLOYEES = new Set(["palade alexandru-ionut"]);
 
-function filterExcludedDailyEmployees(employees: string[]): string[] {
+export function filterExcludedDailyEmployees(employees: string[]): string[] {
   return employees.filter(
     (emp) => !DAILY_TASK_EXCLUDED_EMPLOYEES.has(emp.trim().toLowerCase())
   );

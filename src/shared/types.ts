@@ -216,6 +216,8 @@ export interface CreateCompletionRequest {
   scheduledTime?: string;
   window?: MaintenanceWindow;
   completedBy: string;
+  completedAt?: string;
+  adminPin?: string;
 }
 
 export interface CreateCompletionResponse {
