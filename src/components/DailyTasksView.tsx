@@ -1626,7 +1626,6 @@ export function DailyTasksView({
                     onClick={() =>
                       handleAdminOverwriteClick(occ, occ.completion!.completedBy)
                     }
-                    title="Admin: click to overwrite completion hour"
                     className="inline-flex items-center gap-1.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300 transition hover:border-amber-400/50 hover:bg-amber-500/10 hover:text-amber-200"
                   >
                     <Check className="h-3 w-3 shrink-0" />
@@ -1648,7 +1647,6 @@ export function DailyTasksView({
                         key={emp}
                         type="button"
                         onClick={() => handleAdminOverwriteClick(occ, emp)}
-                        title={`Admin: overwrite completion to ${emp}`}
                         className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-amber-400/50 hover:text-amber-200"
                       >
                         <span>{emp}</span>
@@ -1883,21 +1881,15 @@ export function DailyTasksView({
             </Button>
           )}
 
-          <Button
-            variant="ghost"
-            onClick={() => {
-              if (isAdmin) {
-                setManageModalOpen(true);
-                return;
-              }
-              setPinInput("");
-              setPinError(null);
-              setPinModalOpen(true);
-            }}
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            <span>Manage ({tasks.length})</span>
-          </Button>
+          {isAdmin && (
+            <Button
+              variant="ghost"
+              onClick={() => setManageModalOpen(true)}
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              <span>Manage ({tasks.length})</span>
+            </Button>
+          )}
 
           <Button
             variant="primary"

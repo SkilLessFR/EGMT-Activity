@@ -151,7 +151,9 @@ export function NotificationsModal({
       const sub = await getPushSubscription();
       if (sub && (role === "desktop" || role === "work_phone")) {
         await syncPushSubscriptionToServer(role, sub.toJSON());
-        await triggerRemoteTestPush(sub.endpoint);
+        await triggerRemoteTestPush(sub.endpoint, role === "desktop");
+      } else if (role === "desktop") {
+        await triggerRemoteTestPush(undefined, true);
       }
 
       if (localOk) {

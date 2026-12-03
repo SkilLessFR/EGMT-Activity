@@ -198,9 +198,16 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const endpoint =
     typeof parsed.data.endpoint === "string" ? parsed.data.endpoint.trim() : "";
+  const includeWorkPhone = Boolean(parsed.data.includeWorkPhone);
   const targets = endpoint
-    ? subs.filter((s) => s.endpoint === endpoint)
-    : subs;
+    ? subs.filter(
+        (s) =>
+          s.endpoint === endpoint ||
+          (includeWorkPhone && s.deviceRole === "work_phone")
+      )
+    : includeWorkPhone
+      ? subs.filter((s) => s.deviceRole === "work_phone")
+      : subs;
 
   if (targets.length === 0) {
     return errorResponse("Target subscription not found", 404);

@@ -256,7 +256,10 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return permission;
 }
 
-export async function triggerRemoteTestPush(endpoint?: string): Promise<boolean> {
+export async function triggerRemoteTestPush(
+  endpoint?: string,
+  includeWorkPhone = false
+): Promise<boolean> {
   try {
     const res = await fetch("/api/send-task-push", {
       method: "POST",
@@ -266,6 +269,7 @@ export async function triggerRemoteTestPush(endpoint?: string): Promise<boolean>
         taskTitle: "EGMT Activity Test Alert",
         body: "Push notifications are active on this device.",
         ...(endpoint ? { endpoint } : {}),
+        ...(includeWorkPhone ? { includeWorkPhone: true } : {}),
       }),
     });
     return res.ok;

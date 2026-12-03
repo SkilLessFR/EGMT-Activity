@@ -204,8 +204,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAdminModal}
-              aria-label={isAdmin ? "Admin Mode Active" : "Admin Access"}
-              title={isAdmin ? "Admin Mode Active (click to manage)" : "Admin Access"}
+              aria-label="Admin"
               className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition ${
                 isAdmin
                   ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/20"
