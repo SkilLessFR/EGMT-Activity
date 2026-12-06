@@ -102,11 +102,12 @@ export function useTaskNotifications(refreshTick: number): void {
           occurrences: allOccs,
           nowDate: now.date,
           nowTime: now.time,
-          toleranceMinutes: 2,
+          toleranceMinutes: 1,
         });
 
         const notified = getNotifiedSet();
         let changed = false;
+        let triggeredPush = false;
 
         for (const r of reminders) {
           if (notified.has(r.dedupKey)) continue;
@@ -116,6 +117,10 @@ export function useTaskNotifications(refreshTick: number): void {
             body: r.body,
             tag: r.dedupKey,
           });
+          if (role === "desktop" && !triggeredPush) {
+            triggeredPush = true;
+            void fetch("/api/send-task-push").catch(() => {});
+          }
         }
 
         if (changed) {
