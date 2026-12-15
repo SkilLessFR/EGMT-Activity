@@ -12,6 +12,7 @@ import {
 import type {
   DailyTask,
   MaintenanceTask,
+  RosterData,
   ScheduledMaintenanceItem,
   ScheduledMaintenanceLog,
   TaskComment,
@@ -599,7 +600,39 @@ describe("History & Export API handlers", () => {
       completions,
       "2026-11-25",
       "2026-11-30",
-      { dailyTasks: tasks, overdueFromDate: APP_USAGE_START_DATE }
+      {
+        dailyTasks: tasks,
+        overdueFromDate: APP_USAGE_START_DATE,
+        rostersByMonth: {
+          "2026-11": {
+            fileName: "Schedule_2026_11.json",
+            month: 10,
+            year: 2026,
+            employees: ["Alex Ionescu", "Elena Radu", "Maria Pop"],
+            dateColumns: [],
+            rows: {
+              "Alex Ionescu": {
+                "2026-11-27": "M",
+                "2026-11-28": "M",
+                "2026-11-29": "A",
+                "2026-11-30": "M",
+              },
+              "Elena Radu": {
+                "2026-11-27": "M",
+                "2026-11-28": "OFF",
+                "2026-11-29": "A",
+                "2026-11-30": "A",
+              },
+              "Maria Pop": {
+                "2026-11-27": "N",
+                "2026-11-28": "A",
+                "2026-11-29": "M",
+                "2026-11-30": "A",
+              },
+            },
+          } satisfies RosterData,
+        },
+      }
     );
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(bytes.buffer as ArrayBuffer);
@@ -621,6 +654,22 @@ describe("History & Export API handlers", () => {
       "30.11.2026",
       "30.11.2026",
     ]);
+
+    // Verify "Employees on Shift" worksheet
+    const shiftWs = wb.getWorksheet("Employees on Shift");
+    expect(shiftWs).toBeDefined();
+    expect(shiftWs!.rowCount).toBe(7);
+    // 27.11.2026 (t-daily, shift M): Alex Ionescu & Elena Radu
+    expect(shiftWs!.getRow(2).getCell(1).value).toBe("27.11.2026");
+    expect(shiftWs!.getRow(2).getCell(5).value).toBe("M");
+    expect(shiftWs!.getRow(2).getCell(6).value).toBe("Alex Ionescu, Elena Radu");
+    // 29.11.2026 (t-newer, shift A): Alex Ionescu & Elena Radu
+    expect(shiftWs!.getRow(5).getCell(1).value).toBe("29.11.2026");
+    expect(shiftWs!.getRow(5).getCell(5).value).toBe("A");
+    expect(shiftWs!.getRow(5).getCell(6).value).toBe("Alex Ionescu, Elena Radu");
+    // 30.11.2026 (t-newer, shift A): Elena Radu & Maria Pop
+    expect(shiftWs!.getRow(7).getCell(1).value).toBe("30.11.2026");
+    expect(shiftWs!.getRow(7).getCell(6).value).toBe("Elena Radu, Maria Pop");
   });
 
   it("returns 400 for invalid export parameters", async () => {

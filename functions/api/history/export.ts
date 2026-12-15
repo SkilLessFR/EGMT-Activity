@@ -7,11 +7,13 @@ import { DEFAULT_ROULETTE_ITEMS } from "../../../src/domain/scheduledMaintenance
 import {
   formatDisplayDate,
   getMonthsInRange,
+  getPreviousCalendarDate,
 } from "../../../src/shared/timezone";
 import type {
   DailyTask,
   DowntimeMonthSchedule,
   MaintenanceTask,
+  RosterData,
   ScheduledMaintenanceItem,
   ScheduledMaintenanceLog,
   TemplateLogEntry,
@@ -23,6 +25,7 @@ import {
   getMonthComments,
   getMonthCompletions,
   KV_KEYS,
+  rosterKey,
   templateLogsMonthKey,
 } from "../_lib/kv";
 
@@ -58,7 +61,19 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   const months = getMonthsInRange(from, to);
+  const rosterMonths = Array.from(
+    new Set([getPreviousCalendarDate(from).slice(0, 7), ...months])
+  );
   const kv = context.env.EGMT_ACTIVIT;
+
+  const rosterEntries = await Promise.all(
+    rosterMonths.map(async (m) => {
+      const r = await kv.get<RosterData>(rosterKey(m), "json");
+      return [m, r] as const;
+    })
+  );
+  const rostersByMonth: Record<string, RosterData | null> =
+    Object.fromEntries(rosterEntries);
 
   let buffer: Uint8Array;
   let filename: string;
@@ -100,6 +115,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         : DEFAULT_ROULETTE_ITEMS,
       templateLogs: templateBatches.flat(),
       taskComments: commentBatches.flat(),
+      rostersByMonth,
     });
     filename = `Daily_Tasks_${fromDisplay}_to_${toDisplay}.xlsx`;
   } else {
@@ -124,7 +140,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       from,
       to,
       downtimeSchedules,
-      APP_USAGE_START_DATE
+      APP_USAGE_START_DATE,
+      rostersByMonth
     );
     filename = `Downtimes_${fromDisplay}_to_${toDisplay}.xlsx`;
   }

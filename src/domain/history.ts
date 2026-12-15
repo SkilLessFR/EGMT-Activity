@@ -1,7 +1,10 @@
 import ExcelJS from "exceljs";
 import {
   generateDailyOccurrences,
+  getCurrentShiftWindow,
+  getEligibleEmployeesForDailyTask,
 } from "./dailySchedule";
+import { getEligibleMaintenanceEmployees } from "./maintenanceSchedule";
 import { generateScheduledDailyOccurrences } from "./scheduledMaintenance";
 import {
   formatBucharestDateTime,
@@ -11,6 +14,7 @@ import {
   getBucharestTime,
   getMonthsInRange,
   getNextCalendarDate,
+  getPreviousCalendarDate,
   parseMonthKey,
 } from "../shared/timezone";
 import type {
@@ -21,8 +25,10 @@ import type {
   HistoryItem,
   MaintenanceTask,
   MaintenanceWindow,
+  RosterData,
   ScheduledMaintenanceItem,
   ScheduledMaintenanceLog,
+  TargetShift,
   TaskComment,
   TaskCompletion,
   TemplateLogEntry,
@@ -64,6 +70,8 @@ export interface DailyExportExtraData {
   scheduledItems?: ScheduledMaintenanceItem[];
   templateLogs?: TemplateLogEntry[];
   taskComments?: TaskComment[];
+  /** Monthly rosters keyed by YYYY-MM, used to populate the "Employees on Shift" tab. */
+  rostersByMonth?: Record<string, RosterData | null>;
 }
 
 export interface ScheduledMaintenanceSlot {
@@ -651,6 +659,36 @@ function applyAutoColumnWidths(
   });
 }
 
+function resolveItemShiftAndTime(
+  item: HistoryItem,
+  dailyTasksById: Map<string, DailyTask>,
+  scheduledItemsById: Map<string, ScheduledMaintenanceItem>
+): { targetShift: TargetShift; timeForLookup: string } {
+  const rawTime = formatTimeInterval24h(item.scheduledTime ?? "");
+  const hasValidTime = /^\d{2}:\d{2}$/.test(rawTime);
+
+  if (item.taskType === "DAILY") {
+    const task = dailyTasksById.get(item.taskId);
+    if (task) {
+      return {
+        targetShift: task.targetShift,
+        timeForLookup: hasValidTime ? rawTime : (task.times[0] ?? "08:00"),
+      };
+    }
+  } else if (item.taskType === "SCHEDULED") {
+    const si = scheduledItemsById.get(item.taskId);
+    if (si?.targetShift) {
+      return {
+        targetShift: si.targetShift,
+        timeForLookup: hasValidTime ? rawTime : (si.scheduledTime ?? "08:00"),
+      };
+    }
+  }
+
+  const timeForLookup = hasValidTime ? rawTime : "08:00";
+  const inferred = getCurrentShiftWindow(timeForLookup).primaryShift;
+  return { targetShift: inferred, timeForLookup };
+}
 function formatHistoryCategoryLabel(item: HistoryItem): string {
   if (item.id.startsWith("comment:")) return "Comment";
   switch (item.taskType) {
@@ -684,6 +722,7 @@ export async function generateDailyExportBuffer(
     scheduledItems = [],
     templateLogs = [],
     taskComments = [],
+    rostersByMonth = {},
   } = extra;
 
   const overdueItems = buildOverdueDailyItems({
@@ -906,6 +945,56 @@ export async function generateDailyExportBuffer(
   styleHeaderRow(templatesSheet, 10);
   applyAutoColumnWidths(templatesSheet, 14, 56);
 
+  // 5. "Employees on Shift" Worksheet
+  const dailyTasksById = new Map<string, DailyTask>();
+  for (const dt of dailyTasks) {
+    dailyTasksById.set(dt.id, dt);
+  }
+
+  const shiftSheet = workbook.addWorksheet("Employees on Shift");
+  shiftSheet.columns = [
+    { header: "Date", key: "date", width: 14 },
+    { header: "Time (24h)", key: "time", width: 12 },
+    { header: "Category", key: "category", width: 22 },
+    { header: "Task Title", key: "taskTitle", width: 42 },
+    { header: "Shift", key: "shift", width: 12 },
+    { header: "Employees on Shift", key: "employeesOnShift", width: 48 },
+    { header: "Status", key: "status", width: 12 },
+    { header: "Completed By", key: "completedBy", width: 24 },
+  ];
+
+  for (const item of allItems) {
+    const { targetShift, timeForLookup } = resolveItemShiftAndTime(
+      item,
+      dailyTasksById,
+      scheduledItemsById
+    );
+    const prevDate = getPreviousCalendarDate(item.scheduledDate);
+    const currentRoster = rostersByMonth[item.scheduledDate.slice(0, 7)] ?? null;
+    const previousRoster = rostersByMonth[prevDate.slice(0, 7)] ?? currentRoster;
+    const employees = getEligibleEmployeesForDailyTask({
+      targetShift,
+      scheduledDate: item.scheduledDate,
+      scheduledTime: timeForLookup,
+      currentRoster,
+      previousRoster,
+      previousDate: prevDate,
+    });
+
+    shiftSheet.addRow({
+      date: formatDisplayDate(item.scheduledDate),
+      time: formatTimeInterval24h(item.scheduledTime ?? ""),
+      category: formatHistoryCategoryLabel(item),
+      taskTitle: item.taskTitle,
+      shift: targetShift === "ALL_ACTIVE" ? "All Active" : targetShift,
+      employeesOnShift: employees.join(", "),
+      status: item.status,
+      completedBy: item.completedBy ?? "",
+    });
+  }
+  styleHeaderRow(shiftSheet, 8);
+  applyAutoColumnWidths(shiftSheet, 12, 60);
+
   const rawBuffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(rawBuffer);
 }
@@ -921,7 +1010,8 @@ export async function generateDowntimeExportBuffer(
   from: string,
   to: string,
   downtimeSchedules?: DowntimeMonthSchedule[],
-  pendingFromDate?: string
+  pendingFromDate?: string,
+  rostersByMonth: Record<string, RosterData | null> = {}
 ): Promise<Uint8Array> {
   const rawItems = buildMaintenanceRangeItems(
     maintenanceTasks,
@@ -971,6 +1061,38 @@ export async function generateDowntimeExportBuffer(
 
   styleHeaderRow(worksheet, 6);
   applyAutoColumnWidths(worksheet);
+
+  const shiftSheet = workbook.addWorksheet("Employees on Shift");
+  shiftSheet.columns = [
+    { header: "Date", key: "date", width: 14 },
+    { header: "Window (MORNING/NIGHT)", key: "window", width: 22 },
+    { header: "Task Title", key: "taskTitle", width: 42 },
+    { header: "Shift", key: "shift", width: 10 },
+    { header: "Employees on Shift", key: "employeesOnShift", width: 48 },
+    { header: "Status", key: "status", width: 12 },
+    { header: "Completed By", key: "completedBy", width: 24 },
+  ];
+
+  for (const item of items) {
+    const win: MaintenanceWindow = item.window ?? "MORNING";
+    const roster = rostersByMonth[item.scheduledDate.slice(0, 7)] ?? null;
+    const employees = getEligibleMaintenanceEmployees(
+      roster,
+      item.scheduledDate,
+      win
+    );
+    shiftSheet.addRow({
+      date: formatDisplayDate(item.scheduledDate),
+      window: win,
+      taskTitle: item.taskTitle,
+      shift: win === "MORNING" ? "M" : "N",
+      employeesOnShift: employees.join(", "),
+      status: item.status,
+      completedBy: item.completedBy ?? "",
+    });
+  }
+  styleHeaderRow(shiftSheet, 7);
+  applyAutoColumnWidths(shiftSheet, 12, 60);
 
   const rawBuffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(rawBuffer);
