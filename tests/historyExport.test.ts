@@ -1,13 +1,16 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import {
+  APP_USAGE_START_DATE,
   buildMaintenanceRangeItems,
+  buildOverdueDailyItems,
   buildUnifiedHistory,
   generateDailyExportBuffer,
   generateDowntimeExportBuffer,
   getMonthlyMaintenanceSlots,
 } from "../src/domain/history";
 import type {
+  DailyTask,
   MaintenanceTask,
   ScheduledMaintenanceItem,
   ScheduledMaintenanceLog,
@@ -528,7 +531,96 @@ describe("History & Export API handlers", () => {
     await wb.xlsx.load(buf);
     const ws = wb.getWorksheet("Downtime Maintenance");
     expect(ws).toBeDefined();
-    expect(ws!.rowCount).toBe(8); // 1 header + 2 completed + 5 pending
+    // Dates in 2026-11-01..2026-11-18 are before APP_USAGE_START_DATE (2026-11-27),
+    // so only the 2 completed rows are included (no pre-launch pending rows).
+    expect(ws!.rowCount).toBe(3); // 1 header + 2 completed
+  });
+
+  it("includes overdue daily tasks from APP_USAGE_START_DATE (2026-11-27) onward", async () => {
+    const tasks: DailyTask[] = [
+      {
+        id: "t-daily",
+        title: "Daily Safety Check",
+        targetShift: "M",
+        schedule: { type: "daily" },
+        times: ["08:00"],
+        enabled: true,
+        createdAt: "2026-11-20T00:00:00.000Z",
+        updatedAt: "2026-11-20T00:00:00.000Z",
+      },
+      {
+        id: "t-newer",
+        title: "Newer Task",
+        targetShift: "A",
+        schedule: { type: "daily" },
+        times: ["15:00"],
+        enabled: true,
+        createdAt: "2026-11-29T00:00:00.000Z",
+        updatedAt: "2026-11-29T00:00:00.000Z",
+      },
+    ];
+
+    const completions: TaskCompletion[] = [
+      {
+        id: "c-nov28",
+        occurrenceId: "daily:t-daily:2026-11-28:08:00",
+        taskId: "t-daily",
+        taskType: "DAILY",
+        taskTitle: "Daily Safety Check",
+        scheduledDate: "2026-11-28",
+        scheduledTime: "08:00",
+        completedBy: "Alex Ionescu",
+        completedAt: "2026-11-28T06:10:00.000Z",
+      },
+    ];
+
+    const overdue = buildOverdueDailyItems({
+      tasks,
+      dailyCompletions: completions,
+      from: "2026-11-25",
+      to: "2026-11-30",
+      startDate: APP_USAGE_START_DATE,
+      nowDate: "2026-12-01",
+      nowTime: "10:00",
+    });
+
+    // t-daily: missed Nov 27, Nov 29, Nov 30 (Nov 28 completed; Nov 25-26 before 2026-11-27)
+    // t-newer: missed Nov 29, Nov 30 (created Nov 29, so Nov 27-28 excluded)
+    expect(overdue.map((o) => `${o.taskId}:${o.scheduledDate}`)).toEqual([
+      "t-daily:2026-11-27",
+      "t-daily:2026-11-29",
+      "t-newer:2026-11-29",
+      "t-daily:2026-11-30",
+      "t-newer:2026-11-30",
+    ]);
+    expect(overdue.every((o) => o.status === "Overdue")).toBe(true);
+
+    const bytes = await generateDailyExportBuffer(
+      completions,
+      "2026-11-25",
+      "2026-11-30",
+      { dailyTasks: tasks, overdueFromDate: APP_USAGE_START_DATE }
+    );
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(bytes.buffer as ArrayBuffer);
+    const allWs = wb.getWorksheet("All Activity");
+    expect(allWs).toBeDefined();
+    // 1 header + 1 completed + 5 overdue = 7 rows
+    expect(allWs!.rowCount).toBe(7);
+
+    // Verify chronological first-to-last date order (27.11.2026 -> 30.11.2026)
+    const exportedDates: string[] = [];
+    for (let r = 2; r <= allWs!.rowCount; r++) {
+      exportedDates.push(String(allWs!.getRow(r).getCell(3).value));
+    }
+    expect(exportedDates).toEqual([
+      "27.11.2026",
+      "28.11.2026",
+      "29.11.2026",
+      "29.11.2026",
+      "30.11.2026",
+      "30.11.2026",
+    ]);
   });
 
   it("returns 400 for invalid export parameters", async () => {

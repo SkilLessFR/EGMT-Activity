@@ -1,14 +1,20 @@
 import ExcelJS from "exceljs";
 import {
+  generateDailyOccurrences,
+} from "./dailySchedule";
+import { generateScheduledDailyOccurrences } from "./scheduledMaintenance";
+import {
   formatBucharestDateTime,
   formatDisplayDate,
   formatTimeInterval24h,
   getBucharestDate,
   getBucharestTime,
   getMonthsInRange,
+  getNextCalendarDate,
   parseMonthKey,
 } from "../shared/timezone";
 import type {
+  DailyTask,
   DowntimeMonthSchedule,
   DowntimeTask,
   HistoryCategory,
@@ -43,7 +49,17 @@ export interface BuildHistoryInput {
   filters: HistoryFilterOptions;
 }
 
+/**
+ * Official first day of using the app. Missed (overdue) tasks are reported
+ * from this date onward; nothing before it is flagged as overdue/pending.
+ */
+export const APP_USAGE_START_DATE = "2026-11-27";
+
 export interface DailyExportExtraData {
+  /** Daily task definitions, used to report occurrences that were never completed. */
+  dailyTasks?: DailyTask[];
+  /** Earliest date from which overdue rows are reported (defaults to APP_USAGE_START_DATE). */
+  overdueFromDate?: string;
   scheduledLogs?: ScheduledMaintenanceLog[];
   scheduledItems?: ScheduledMaintenanceItem[];
   templateLogs?: TemplateLogEntry[];
@@ -156,6 +172,94 @@ export function completionToHistoryItem(completion: TaskCompletion): HistoryItem
   };
 }
 
+/**
+ * Builds "Overdue" rows for daily task occurrences (and currently overdue scheduled
+ * maintenance items) that were never completed, from `startDate` up to today.
+ */
+export function buildOverdueDailyItems(params: {
+  tasks: DailyTask[];
+  dailyCompletions: TaskCompletion[];
+  scheduledItems?: ScheduledMaintenanceItem[];
+  scheduledLogs?: ScheduledMaintenanceLog[];
+  from: string;
+  to: string;
+  startDate?: string;
+  nowDate?: string;
+  nowTime?: string;
+}): HistoryItem[] {
+  const {
+    tasks,
+    dailyCompletions,
+    scheduledItems = [],
+    scheduledLogs = [],
+    startDate = APP_USAGE_START_DATE,
+    nowDate = getBucharestDate(),
+    nowTime = getBucharestTime(),
+  } = params;
+
+  const rangeFrom = params.from > startDate ? params.from : startDate;
+  const rangeTo = params.to < nowDate ? params.to : nowDate;
+  const items: HistoryItem[] = [];
+
+  let date = rangeFrom;
+  while (date <= rangeTo) {
+    const occurrences = generateDailyOccurrences({
+      tasks,
+      selectedDate: date,
+      completions: dailyCompletions,
+      nowDate,
+      nowTime,
+    });
+    for (const occ of occurrences) {
+      if (occ.completion !== null || occ.status !== "overdue") continue;
+      const task = tasks.find((t) => t.id === occ.taskId);
+      // Do not flag occurrences from before the task existed
+      if (task && getBucharestDate(new Date(task.createdAt)) > date) continue;
+      items.push({
+        id: `overdue:${occ.occurrenceId}`,
+        occurrenceId: occ.occurrenceId,
+        taskId: occ.taskId,
+        taskType: "DAILY",
+        taskTitle: occ.taskTitle,
+        scheduledDate: occ.scheduledDate,
+        scheduledTime: occ.scheduledTime,
+        completedBy: null,
+        completedAt: null,
+        status: "Overdue",
+      });
+    }
+    date = getNextCalendarDate(date);
+  }
+
+  // Scheduled maintenance items that are overdue right now (reported on today's date)
+  if (nowDate >= rangeFrom && nowDate <= params.to && nowDate >= startDate) {
+    const scheduled = generateScheduledDailyOccurrences({
+      items: scheduledItems,
+      logs: scheduledLogs,
+      selectedDate: nowDate,
+      nowDate,
+      nowTime,
+    });
+    for (const occ of scheduled) {
+      if (occ.status !== "overdue" || occ.completion !== null) continue;
+      items.push({
+        id: `overdue:${occ.occurrenceId}`,
+        occurrenceId: occ.occurrenceId,
+        taskId: occ.taskId,
+        taskType: "SCHEDULED",
+        taskTitle: `${occ.taskTitle}${occ.category ? ` · ${occ.category}` : ""}`,
+        scheduledDate: occ.scheduledDate,
+        scheduledTime: occ.scheduledTime,
+        completedBy: null,
+        completedAt: null,
+        status: "Overdue",
+      });
+    }
+  }
+
+  return items;
+}
+
 function formatDowntimeTaskTitle(task: DowntimeTask): string {
   const locPart = task.location ? ` (${task.location})` : "";
   return `P${task.phaseNumber} Studio ${task.studio}${locPart} · ${task.description}`;
@@ -172,9 +276,12 @@ export function buildMaintenanceRangeItems(
   maintenanceCompletions: TaskCompletion[],
   from: string,
   to: string,
-  downtimeSchedules?: DowntimeMonthSchedule[]
+  downtimeSchedules?: DowntimeMonthSchedule[],
+  pendingFromDate?: string
 ): HistoryItem[] {
   const items: HistoryItem[] = [];
+  const pendingAllowed = (date: string): boolean =>
+    pendingFromDate === undefined || date >= pendingFromDate;
   const emittedCompletionIds = new Set<string>();
 
   const completionsInRange = maintenanceCompletions.filter(
@@ -205,7 +312,7 @@ export function buildMaintenanceRangeItems(
             window: completion.window ?? slot.window,
           });
         }
-      } else {
+      } else if (pendingAllowed(slot.scheduledDate)) {
         items.push({
           id: `pending:${task.id}:${slot.scheduledDate}:${slot.window}`,
           occurrenceId: `${task.id}:${slot.scheduledDate}:${slot.window}`,
@@ -244,7 +351,7 @@ export function buildMaintenanceRangeItems(
               });
             }
           }
-        } else {
+        } else if (pendingAllowed(task.scheduledDate)) {
           items.push({
             id: `pending:downtime:${task.id}`,
             occurrenceId: task.id,
@@ -272,6 +379,19 @@ export function buildMaintenanceRangeItems(
   return items;
 }
 
+function getSortableDayTime(item: HistoryItem): string {
+  if (item.scheduledTime) {
+    return `${item.scheduledDate}T${item.scheduledTime}`;
+  }
+  if (item.completedAt) {
+    const dt = new Date(item.completedAt);
+    if (!Number.isNaN(dt.getTime())) {
+      return `${getBucharestDate(dt)}T${getBucharestTime(dt)}`;
+    }
+  }
+  return "";
+}
+
 function compareHistoryItems(
   a: HistoryItem,
   b: HistoryItem,
@@ -283,10 +403,16 @@ function compareHistoryItems(
     return a.scheduledDate.localeCompare(b.scheduledDate) * dir;
   }
 
-  const aTime = a.completedAt ?? (a.scheduledTime ? `${a.scheduledDate}T${a.scheduledTime}` : "");
-  const bTime = b.completedAt ?? (b.scheduledTime ? `${b.scheduledDate}T${b.scheduledTime}` : "");
-  if (aTime !== bTime) {
-    return aTime.localeCompare(bTime) * dir;
+  const aDayTime = getSortableDayTime(a);
+  const bDayTime = getSortableDayTime(b);
+  if (aDayTime !== bDayTime) {
+    return aDayTime.localeCompare(bDayTime) * dir;
+  }
+
+  const aCompleted = a.completedAt ?? "";
+  const bCompleted = b.completedAt ?? "";
+  if (aCompleted !== bCompleted) {
+    return aCompleted.localeCompare(bCompleted) * dir;
   }
 
   const titleCmp = a.taskTitle.localeCompare(b.taskTitle);
@@ -552,13 +678,25 @@ export async function generateDailyExportBuffer(
   extra: DailyExportExtraData = {}
 ): Promise<Uint8Array> {
   const {
+    dailyTasks = [],
+    overdueFromDate = APP_USAGE_START_DATE,
     scheduledLogs = [],
     scheduledItems = [],
     templateLogs = [],
     taskComments = [],
   } = extra;
 
-  const allItems = buildUnifiedHistory({
+  const overdueItems = buildOverdueDailyItems({
+    tasks: dailyTasks,
+    dailyCompletions,
+    scheduledItems,
+    scheduledLogs,
+    from,
+    to,
+    startDate: overdueFromDate,
+  });
+
+  const baseAllItems = buildUnifiedHistory({
     dailyCompletions,
     maintenanceCompletions: [],
     scheduledLogs,
@@ -573,17 +711,30 @@ export async function generateDailyExportBuffer(
     },
   });
 
-  const dailyOnlyItems = buildUnifiedHistory({
-    dailyCompletions,
-    maintenanceCompletions: [],
-    taskComments,
-    filters: {
-      from,
-      to,
-      category: "DAILY",
-      sortOrder: "asc",
-    },
+  const allItems = filterHistoryItems([...baseAllItems, ...overdueItems], {
+    from,
+    to,
+    category: "ALL",
+    sortOrder: "asc",
   });
+
+  const dailyOnlyItems = filterHistoryItems(
+    [
+      ...buildUnifiedHistory({
+        dailyCompletions,
+        maintenanceCompletions: [],
+        taskComments,
+        filters: {
+          from,
+          to,
+          category: "DAILY",
+          sortOrder: "asc",
+        },
+      }),
+      ...overdueItems.filter((i) => i.taskType === "DAILY"),
+    ],
+    { from, to, category: "DAILY", sortOrder: "asc" }
+  );
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "EGMT-Activity";
@@ -769,14 +920,16 @@ export async function generateDowntimeExportBuffer(
   maintenanceCompletions: TaskCompletion[],
   from: string,
   to: string,
-  downtimeSchedules?: DowntimeMonthSchedule[]
+  downtimeSchedules?: DowntimeMonthSchedule[],
+  pendingFromDate?: string
 ): Promise<Uint8Array> {
   const rawItems = buildMaintenanceRangeItems(
     maintenanceTasks,
     maintenanceCompletions,
     from,
     to,
-    downtimeSchedules
+    downtimeSchedules,
+    pendingFromDate
   );
   const items = filterHistoryItems(rawItems, {
     from,

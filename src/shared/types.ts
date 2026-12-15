@@ -149,7 +149,7 @@ export interface HistoryItem {
   window?: MaintenanceWindow;
   completedBy: string | null;
   completedAt: string | null; // ISO timestamp
-  status: "Completed" | "Pending";
+  status: "Completed" | "Pending" | "Overdue";
   photos?: TemplateLogPhoto[];
 }
 

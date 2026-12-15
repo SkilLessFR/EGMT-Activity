@@ -1,4 +1,5 @@
 import {
+  APP_USAGE_START_DATE,
   generateDailyExportBuffer,
   generateDowntimeExportBuffer,
 } from "../../../src/domain/history";
@@ -8,6 +9,7 @@ import {
   getMonthsInRange,
 } from "../../../src/shared/timezone";
 import type {
+  DailyTask,
   DowntimeMonthSchedule,
   MaintenanceTask,
   ScheduledMaintenanceItem,
@@ -71,6 +73,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       scheduledLogs,
       scheduledItems,
       templateBatches,
+      dailyTasks,
     ] = await Promise.all([
       Promise.all(months.map((m) => getMonthCompletions(kv, m, "DAILY"))),
       Promise.all(months.map((m) => getMonthComments(kv, m))),
@@ -85,9 +88,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           return Array.isArray(stored) ? stored : [];
         })
       ),
+      kv.get<DailyTask[]>(KV_KEYS.dailyTasks, "json"),
     ]);
 
     buffer = await generateDailyExportBuffer(dailyBatches.flat(), from, to, {
+      dailyTasks: Array.isArray(dailyTasks) ? dailyTasks : [],
+      overdueFromDate: APP_USAGE_START_DATE,
       scheduledLogs: Array.isArray(scheduledLogs) ? scheduledLogs : [],
       scheduledItems: Array.isArray(scheduledItems)
         ? scheduledItems
@@ -117,7 +123,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       maintenanceBatches.flat(),
       from,
       to,
-      downtimeSchedules
+      downtimeSchedules,
+      APP_USAGE_START_DATE
     );
     filename = `Downtimes_${fromDisplay}_to_${toDisplay}.xlsx`;
   }
