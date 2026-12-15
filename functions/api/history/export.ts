@@ -2,13 +2,26 @@ import {
   generateDailyExportBuffer,
   generateDowntimeExportBuffer,
 } from "../../../src/domain/history";
-import { getMonthsInRange } from "../../../src/shared/timezone";
-import type { MaintenanceTask } from "../../../src/shared/types";
+import { DEFAULT_ROULETTE_ITEMS } from "../../../src/domain/scheduledMaintenance";
+import {
+  formatDisplayDate,
+  getMonthsInRange,
+} from "../../../src/shared/timezone";
+import type {
+  DowntimeMonthSchedule,
+  MaintenanceTask,
+  ScheduledMaintenanceItem,
+  ScheduledMaintenanceLog,
+  TemplateLogEntry,
+} from "../../../src/shared/types";
 import { errorResponse, isValidIsoDate } from "../_lib/http";
 import {
+  downtimeScheduleKey,
   type Env,
+  getMonthComments,
   getMonthCompletions,
   KV_KEYS,
+  templateLogsMonthKey,
 } from "../_lib/kv";
 
 const XLSX_CONTENT_TYPE =
@@ -48,24 +61,65 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   let buffer: Uint8Array;
   let filename: string;
 
+  const fromDisplay = formatDisplayDate(from);
+  const toDisplay = formatDisplayDate(to);
+
   if (type === "daily") {
-    const dailyBatches = await Promise.all(
-      months.map((m) => getMonthCompletions(kv, m, "DAILY"))
-    );
-    buffer = await generateDailyExportBuffer(dailyBatches.flat(), from, to);
-    filename = `Daily_Tasks_${from}_to_${to}.xlsx`;
-  } else {
-    const [maintenanceBatches, maintenanceTasks] = await Promise.all([
-      Promise.all(months.map((m) => getMonthCompletions(kv, m, "MAINTENANCE"))),
-      kv.get<MaintenanceTask[]>(KV_KEYS.maintenanceTasks, "json"),
+    const [
+      dailyBatches,
+      commentBatches,
+      scheduledLogs,
+      scheduledItems,
+      templateBatches,
+    ] = await Promise.all([
+      Promise.all(months.map((m) => getMonthCompletions(kv, m, "DAILY"))),
+      Promise.all(months.map((m) => getMonthComments(kv, m))),
+      kv.get<ScheduledMaintenanceLog[]>(KV_KEYS.scheduledLogs, "json"),
+      kv.get<ScheduledMaintenanceItem[]>(KV_KEYS.scheduledItems, "json"),
+      Promise.all(
+        months.map(async (m) => {
+          const stored = await kv.get<TemplateLogEntry[]>(
+            templateLogsMonthKey(m),
+            "json"
+          );
+          return Array.isArray(stored) ? stored : [];
+        })
+      ),
     ]);
+
+    buffer = await generateDailyExportBuffer(dailyBatches.flat(), from, to, {
+      scheduledLogs: Array.isArray(scheduledLogs) ? scheduledLogs : [],
+      scheduledItems: Array.isArray(scheduledItems)
+        ? scheduledItems
+        : DEFAULT_ROULETTE_ITEMS,
+      templateLogs: templateBatches.flat(),
+      taskComments: commentBatches.flat(),
+    });
+    filename = `Daily_Tasks_${fromDisplay}_to_${toDisplay}.xlsx`;
+  } else {
+    const [maintenanceBatches, maintenanceTasks, rawDowntimeSchedules] =
+      await Promise.all([
+        Promise.all(
+          months.map((m) => getMonthCompletions(kv, m, "MAINTENANCE"))
+        ),
+        kv.get<MaintenanceTask[]>(KV_KEYS.maintenanceTasks, "json"),
+        Promise.all(
+          months.map((m) =>
+            kv.get<DowntimeMonthSchedule>(downtimeScheduleKey(m), "json")
+          )
+        ),
+      ]);
+    const downtimeSchedules = rawDowntimeSchedules.filter(
+      (s): s is DowntimeMonthSchedule => s !== null && Array.isArray(s.tasks)
+    );
     buffer = await generateDowntimeExportBuffer(
       maintenanceTasks ?? [],
       maintenanceBatches.flat(),
       from,
-      to
+      to,
+      downtimeSchedules
     );
-    filename = `Downtimes_${from}_to_${to}.xlsx`;
+    filename = `Downtimes_${fromDisplay}_to_${toDisplay}.xlsx`;
   }
 
   return new Response(buffer, {

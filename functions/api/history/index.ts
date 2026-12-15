@@ -1,17 +1,21 @@
 import { buildUnifiedHistory } from "../../../src/domain/history";
+import { DEFAULT_ROULETTE_ITEMS } from "../../../src/domain/scheduledMaintenance";
 import {
   getBucharestDate,
   getMonthsInRange,
 } from "../../../src/shared/timezone";
 import type {
+  DowntimeMonthSchedule,
   HistoryCategory,
   HistoryListResponse,
   MaintenanceTask,
+  ScheduledMaintenanceItem,
   ScheduledMaintenanceLog,
   TemplateLogEntry,
 } from "../../../src/shared/types";
 import { errorResponse, isValidIsoDate, jsonResponse } from "../_lib/http";
 import {
+  downtimeScheduleKey,
   type Env,
   getMonthComments,
   getMonthCompletions,
@@ -68,30 +72,47 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const includeTemplate =
     categoryParam === "ALL" || categoryParam === "TEMPLATE";
 
-  const [monthBatches, maintenanceTasks, scheduledLogs, templateBatches, commentBatches] =
-    await Promise.all([
-      Promise.all(months.map((m) => getMonthCompletions(kv, m))),
-      includeMaintenance
-        ? kv.get<MaintenanceTask[]>(KV_KEYS.maintenanceTasks, "json")
-        : Promise.resolve(null),
-      includeScheduled
-        ? kv.get<ScheduledMaintenanceLog[]>(KV_KEYS.scheduledLogs, "json")
-        : Promise.resolve(null),
-      includeTemplate
-        ? Promise.all(
-            months.map(async (m) => {
-              const stored = await kv.get<TemplateLogEntry[]>(
-                templateLogsMonthKey(m),
-                "json"
-              );
-              return Array.isArray(stored) ? stored : [];
-            })
+  const [
+    monthBatches,
+    maintenanceTasks,
+    rawDowntimeSchedules,
+    scheduledLogs,
+    scheduledItems,
+    templateBatches,
+    commentBatches,
+  ] = await Promise.all([
+    Promise.all(months.map((m) => getMonthCompletions(kv, m))),
+    includeMaintenance
+      ? kv.get<MaintenanceTask[]>(KV_KEYS.maintenanceTasks, "json")
+      : Promise.resolve(null),
+    includeMaintenance
+      ? Promise.all(
+          months.map((m) =>
+            kv.get<DowntimeMonthSchedule>(downtimeScheduleKey(m), "json")
           )
-        : Promise.resolve([]),
-      includeDaily
-        ? Promise.all(months.map((m) => getMonthComments(kv, m)))
-        : Promise.resolve([]),
-    ]);
+        )
+      : Promise.resolve([]),
+    includeScheduled
+      ? kv.get<ScheduledMaintenanceLog[]>(KV_KEYS.scheduledLogs, "json")
+      : Promise.resolve(null),
+    includeScheduled
+      ? kv.get<ScheduledMaintenanceItem[]>(KV_KEYS.scheduledItems, "json")
+      : Promise.resolve(null),
+    includeTemplate
+      ? Promise.all(
+          months.map(async (m) => {
+            const stored = await kv.get<TemplateLogEntry[]>(
+              templateLogsMonthKey(m),
+              "json"
+            );
+            return Array.isArray(stored) ? stored : [];
+          })
+        )
+      : Promise.resolve([]),
+    includeDaily
+      ? Promise.all(months.map((m) => getMonthComments(kv, m)))
+      : Promise.resolve([]),
+  ]);
 
   const allCompletions = monthBatches.flat();
   const dailyCompletions = includeDaily
@@ -100,12 +121,21 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const maintenanceCompletions = includeMaintenance
     ? allCompletions.filter((c) => c.taskType === "MAINTENANCE")
     : [];
+  const downtimeSchedules = rawDowntimeSchedules.filter(
+    (s): s is DowntimeMonthSchedule => s !== null && Array.isArray(s.tasks)
+  );
 
   const items = buildUnifiedHistory({
     dailyCompletions,
     maintenanceCompletions,
     maintenanceTasks: includeMaintenance ? (maintenanceTasks ?? []) : undefined,
+    downtimeSchedules: includeMaintenance ? downtimeSchedules : undefined,
     scheduledLogs: includeScheduled ? (scheduledLogs ?? []) : undefined,
+    scheduledItems: includeScheduled
+      ? Array.isArray(scheduledItems)
+        ? scheduledItems
+        : DEFAULT_ROULETTE_ITEMS
+      : undefined,
     templateLogs: includeTemplate ? templateBatches.flat() : undefined,
     taskComments: includeDaily ? commentBatches.flat() : undefined,
     filters: {

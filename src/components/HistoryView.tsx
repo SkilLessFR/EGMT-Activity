@@ -107,7 +107,7 @@ export function HistoryView({ roster }: HistoryViewProps) {
       showToast({
         tone: "success",
         title: type === "daily" ? "Daily Tasks exported" : "Downtime exported",
-        description: `${fromDate} to ${toDate} (.xlsx)`,
+        description: `${formatDisplayDate(fromDate)} to ${formatDisplayDate(toDate)} (.xlsx)`,
       });
     } catch (err) {
       showToast({
@@ -144,7 +144,7 @@ export function HistoryView({ roster }: HistoryViewProps) {
             Activity History
           </h1>
           <p className="mt-0.5 font-mono text-xs tabular-nums text-zinc-500">
-            Search completed records and export Excel reports ({fromDate} → {toDate})
+            Search completed records and export Excel reports ({formatDisplayDate(fromDate)} → {formatDisplayDate(toDate)})
           </p>
         </div>
 
@@ -380,9 +380,7 @@ export function HistoryView({ roster }: HistoryViewProps) {
                       <td className="whitespace-nowrap py-3 pr-4 font-mono text-xs tabular-nums text-zinc-300">
                         <div>{formatDisplayDate(item.scheduledDate)}</div>
                         <div className="text-zinc-500">
-                          {item.taskType === "DAILY"
-                            ? item.scheduledTime ?? "—"
-                            : item.window ?? "—"}
+                          {item.scheduledTime ?? item.window ?? "—"}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-zinc-400">
@@ -446,7 +444,7 @@ export function HistoryView({ roster }: HistoryViewProps) {
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-mono tabular-nums text-zinc-400">
                         {formatDisplayDate(item.scheduledDate)}
-                        {item.taskType === "DAILY" && item.scheduledTime
+                        {item.scheduledTime
                           ? ` · ${item.scheduledTime}`
                           : item.window
                             ? ` · ${item.window}`

@@ -7,7 +7,14 @@ import {
   generateDowntimeExportBuffer,
   getMonthlyMaintenanceSlots,
 } from "../src/domain/history";
-import type { MaintenanceTask, TaskCompletion } from "../src/shared/types";
+import type {
+  MaintenanceTask,
+  ScheduledMaintenanceItem,
+  ScheduledMaintenanceLog,
+  TaskComment,
+  TaskCompletion,
+  TemplateLogEntry,
+} from "../src/shared/types";
 import { onRequestGet as historyGet } from "../functions/api/history/index";
 import { onRequestGet as exportGet } from "../functions/api/history/export";
 import type { Env } from "../functions/api/_lib/kv";
@@ -108,6 +115,64 @@ const maintenanceCompletions: TaskCompletion[] = [
     window: "MORNING",
     completedBy: "Ion Dumitru",
     completedAt: "2026-11-03T08:00:00.000Z",
+  },
+];
+
+const scheduledItems: ScheduledMaintenanceItem[] = [
+  {
+    id: "A25.1",
+    name: "A25.1",
+    category: "Roulette Ball Change",
+    location: "Afi",
+    cycleDays: 5,
+    warningDays: 1,
+    inUse: true,
+    targetShift: "M",
+    scheduledTime: "08:00",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+  },
+];
+
+const scheduledLogs: ScheduledMaintenanceLog[] = [
+  {
+    id: "sched-log-1",
+    itemId: "A25.1",
+    itemName: "A25.1",
+    location: "Afi",
+    changedAt: "2026-11-03T12:30:00.000Z", // 14:30 Europe/Bucharest (UTC+2)
+    changedBy: "Elena Radu",
+    notes: "Ball replaced",
+    createdAt: "2026-11-03T12:30:00.000Z",
+  },
+];
+
+const templateLogs: TemplateLogEntry[] = [
+  {
+    id: "tpl-log-1",
+    templateId: "mw-cam",
+    category: "Mega Wheel",
+    optionName: "Camera Replacement",
+    studio: "3",
+    completedBy: ["Alex Ionescu", "Maria Pop"],
+    oldSerialNumber: "SN-100",
+    newSerialNumber: "SN-200",
+    comment: "Swapped main camera",
+    loggedDate: "2026-11-04",
+    loggedAt: "2026-11-04T15:45:00.000Z", // 17:45 Europe/Bucharest
+  },
+];
+
+const taskComments: TaskComment[] = [
+  {
+    id: "cmt-1",
+    occurrenceId: "daily:daily-1:2026-11-01:08:00",
+    taskId: "daily-1",
+    taskTitle: "Check Boiler Pressure",
+    scheduledDate: "2026-11-01",
+    author: "Alex Ionescu",
+    message: "Pressure nominal at 2.4 bar",
+    createdAt: "2026-11-01T06:20:00.000Z", // 08:20 Europe/Bucharest
   },
 ];
 
@@ -235,26 +300,34 @@ describe("history domain & filtering", () => {
 });
 
 describe("Excel (.xlsx) export generation", () => {
-  it("generates a valid Daily Tasks .xlsx workbook readable by ExcelJS", async () => {
+  it("generates a combined All Activity + per-category Daily Tasks .xlsx workbook in Romanian DD.MM.YYYY & 24h HH:MM format", async () => {
     const bytes = await generateDailyExportBuffer(
       dailyCompletions,
       "2026-11-01",
-      "2026-11-05"
+      "2026-11-05",
+      {
+        scheduledLogs,
+        scheduledItems,
+        templateLogs,
+        taskComments,
+      }
     );
     expect(bytes.byteLength).toBeGreaterThan(0);
 
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(bytes.buffer as ArrayBuffer);
 
-    const ws = wb.getWorksheet("Daily Tasks");
-    expect(ws).toBeDefined();
-    expect(ws!.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
-    expect(ws!.autoFilter).toBeDefined();
+    // 1. Combined "All Activity" primary sheet
+    const allWs = wb.getWorksheet("All Activity");
+    expect(allWs).toBeDefined();
+    expect(allWs!.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
+    expect(allWs!.autoFilter).toBeDefined();
 
-    const headerRow = ws!.getRow(1);
-    expect(headerRow.font?.bold).toBe(true);
-    expect(headerRow.values).toEqual([
+    const allHeader = allWs!.getRow(1);
+    expect(allHeader.font?.bold).toBe(true);
+    expect(allHeader.values).toEqual([
       undefined,
+      "Category",
       "Task Title",
       "Scheduled Date",
       "Scheduled Time",
@@ -263,14 +336,46 @@ describe("Excel (.xlsx) export generation", () => {
       "Status",
     ]);
 
-    // 2 daily completions in Nov 1..5 (Oct 31 excluded)
-    expect(ws!.rowCount).toBe(3);
-    expect(ws!.getRow(2).getCell(1).value).toBe("Check Boiler Pressure");
-    expect(ws!.getRow(2).getCell(2).value).toBe("01-11-2026");
-    expect(ws!.getRow(2).getCell(3).value).toBe("08:00");
-    expect(ws!.getRow(2).getCell(4).value).toBe("Alex Ionescu");
-    expect(ws!.getRow(2).getCell(5).value).toBe("01-11-2026 08:15");
-    expect(ws!.getRow(2).getCell(6).value).toBe("Completed");
+    // 2 daily completions + 1 comment + 1 scheduled maintenance + 1 template = 5 rows + 1 header = 6
+    expect(allWs!.rowCount).toBe(6);
+    expect(allWs!.getRow(2).getCell(1).value).toBe("Daily Task");
+    expect(allWs!.getRow(2).getCell(2).value).toBe("Check Boiler Pressure");
+    expect(allWs!.getRow(2).getCell(3).value).toBe("01.11.2026");
+    expect(allWs!.getRow(2).getCell(4).value).toBe("08:00");
+    expect(allWs!.getRow(2).getCell(5).value).toBe("Alex Ionescu");
+    expect(allWs!.getRow(2).getCell(6).value).toBe("01.11.2026 08:15");
+    expect(allWs!.getRow(2).getCell(7).value).toBe("Completed");
+
+    // Scheduled maintenance row on 03.11.2026
+    expect(allWs!.getRow(4).getCell(1).value).toBe("Scheduled Maintenance");
+    expect(String(allWs!.getRow(4).getCell(2).value)).toContain("A25.1 (Afi)");
+    expect(allWs!.getRow(4).getCell(3).value).toBe("03.11.2026");
+    expect(allWs!.getRow(4).getCell(4).value).toBe("08:00");
+    expect(allWs!.getRow(4).getCell(5).value).toBe("Elena Radu");
+    expect(allWs!.getRow(4).getCell(6).value).toBe("03.11.2026 14:30");
+
+    // Template row on 04.11.2026 (24h 17:45)
+    expect(allWs!.getRow(5).getCell(1).value).toBe("Template");
+    expect(allWs!.getRow(5).getCell(3).value).toBe("04.11.2026");
+    expect(allWs!.getRow(5).getCell(4).value).toBe("17:45");
+    expect(allWs!.getRow(5).getCell(6).value).toBe("04.11.2026 17:45");
+
+    // 2. Per-category worksheets also populated
+    const ws = wb.getWorksheet("Daily Tasks");
+    expect(ws).toBeDefined();
+    expect(ws!.rowCount).toBe(4); // 1 header + 2 daily completions + 1 comment
+
+    const schedWs = wb.getWorksheet("Scheduled Maintenance");
+    expect(schedWs).toBeDefined();
+    expect(schedWs!.rowCount).toBe(2); // 1 header + 1 scheduled log
+    expect(schedWs!.getRow(2).getCell(4).value).toBe("03.11.2026");
+    expect(schedWs!.getRow(2).getCell(7).value).toBe("03.11.2026 14:30");
+
+    const tplWs = wb.getWorksheet("Templates");
+    expect(tplWs).toBeDefined();
+    expect(tplWs!.rowCount).toBe(2); // 1 header + 1 template log
+    expect(tplWs!.getRow(2).getCell(4).value).toBe("04.11.2026");
+    expect(tplWs!.getRow(2).getCell(5).value).toBe("17:45");
   });
 
   it("generates a valid Downtime Maintenance .xlsx workbook with multi-employee and Pending rows", async () => {
@@ -324,7 +429,7 @@ describe("Excel (.xlsx) export generation", () => {
       });
     }
 
-    const nov2 = rows.filter((r) => r.date === "02-11-2026");
+    const nov2 = rows.filter((r) => r.date === "02.11.2026");
     expect(nov2).toHaveLength(2);
     expect(nov2.map((r) => r.by).sort()).toEqual([
       "Alex Ionescu",
@@ -344,6 +449,10 @@ describe("History & Export API handlers", () => {
   const mockKv = createMockKv(
     {
       "config:maintenance-tasks": maintenanceTasks,
+      "config:scheduled-maintenance-items": scheduledItems,
+      "log:scheduled-maintenance-changes": scheduledLogs,
+      "templates:month:2026-11": templateLogs,
+      "comments:month:2026-11": taskComments,
       "completion:daily:2026-11:comp-d1": dailyCompletions[0],
       "completion:daily:2026-11:comp-d2": dailyCompletions[1],
       "completion:daily:2026-10:comp-d3": dailyCompletions[2],
@@ -368,9 +477,33 @@ describe("History & Export API handlers", () => {
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { items: Array<{ scheduledDate: string }> };
-    expect(body.items).toHaveLength(3);
+    // 3 daily completions (Oct 31, Nov 1, Nov 5) + 1 daily comment (Nov 1) = 4 items
+    expect(body.items).toHaveLength(4);
     expect(body.items[0].scheduledDate).toBe("2026-11-05");
-    expect(body.items[2].scheduledDate).toBe("2026-10-31");
+    expect(body.items[3].scheduledDate).toBe("2026-10-31");
+  });
+
+  it("GET /api/history/export?type=daily includes Daily Tasks, Scheduled Maintenance, Templates & Comments", async () => {
+    const req = new Request(
+      "https://example.com/api/history/export?type=daily&from=2026-11-01&to=2026-11-05"
+    );
+    const res = await exportGet({
+      request: req,
+      env,
+    } as unknown as Parameters<typeof exportGet>[0]);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="Daily_Tasks_01.11.2026_to_05.11.2026.xlsx"'
+    );
+
+    const buf = await res.arrayBuffer();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const allWs = wb.getWorksheet("All Activity");
+    expect(allWs).toBeDefined();
+    // 1 header + 2 daily + 1 comment + 1 scheduled + 1 template = 6 rows
+    expect(allWs!.rowCount).toBe(6);
   });
 
   it("GET /api/history/export returns valid xlsx binary with attachment headers", async () => {
@@ -387,7 +520,7 @@ describe("History & Export API handlers", () => {
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     );
     expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="Downtimes_2026-11-01_to_2026-11-18.xlsx"'
+      'attachment; filename="Downtimes_01.11.2026_to_18.11.2026.xlsx"'
     );
 
     const buf = await res.arrayBuffer();

@@ -1,3 +1,4 @@
+import { formatDisplayDate } from "../shared/timezone";
 import type {
   ApiErrorResponse,
   CommentsListResponse,
@@ -358,10 +359,12 @@ export async function downloadHistoryExport(params: {
   const blob = await response.blob();
   const disposition = response.headers.get("content-disposition") ?? "";
   const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const fromDisplay = formatDisplayDate(params.from);
+  const toDisplay = formatDisplayDate(params.to);
   const fallbackName =
     params.type === "daily"
-      ? `Daily_Tasks_${params.from}_to_${params.to}.xlsx`
-      : `Downtimes_${params.from}_to_${params.to}.xlsx`;
+      ? `Daily_Tasks_${fromDisplay}_to_${toDisplay}.xlsx`
+      : `Downtimes_${fromDisplay}_to_${toDisplay}.xlsx`;
   const fileName = match?.[1] ?? fallbackName;
 
   const objectUrl = URL.createObjectURL(blob);

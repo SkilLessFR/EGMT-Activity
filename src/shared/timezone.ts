@@ -129,12 +129,12 @@ export function parseMonthKey(
 }
 
 /**
- * Formats a YYYY-MM-DD date string as DD-MM-YYYY for display.
+ * Formats a YYYY-MM-DD date string as DD.MM.YYYY (Romanian format) for display and exports.
  */
 export function formatDisplayDate(isoDate: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
   if (!match) return isoDate;
-  return `${match[3]}-${match[2]}-${match[1]}`;
+  return `${match[3]}.${match[2]}.${match[1]}`;
 }
 
 /**
@@ -159,7 +159,7 @@ export function formatTimeInterval24h(raw: string): string {
 }
 
 /**
- * Formats an ISO timestamp in Europe/Bucharest as "DD-MM-YYYY HH:MM" (24-hour).
+ * Formats an ISO timestamp in Europe/Bucharest as "DD.MM.YYYY HH:MM" (24-hour).
  */
 export function formatBucharestDateTime(isoTimestamp: string): string {
   const dt = new Date(isoTimestamp);

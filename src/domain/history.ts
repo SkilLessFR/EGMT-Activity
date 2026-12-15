@@ -2,16 +2,20 @@ import ExcelJS from "exceljs";
 import {
   formatBucharestDateTime,
   formatDisplayDate,
+  formatTimeInterval24h,
   getBucharestDate,
   getBucharestTime,
   getMonthsInRange,
   parseMonthKey,
 } from "../shared/timezone";
 import type {
+  DowntimeMonthSchedule,
+  DowntimeTask,
   HistoryCategory,
   HistoryItem,
   MaintenanceTask,
   MaintenanceWindow,
+  ScheduledMaintenanceItem,
   ScheduledMaintenanceLog,
   TaskComment,
   TaskCompletion,
@@ -31,10 +35,19 @@ export interface BuildHistoryInput {
   dailyCompletions: TaskCompletion[];
   maintenanceCompletions: TaskCompletion[];
   maintenanceTasks?: MaintenanceTask[];
+  downtimeSchedules?: DowntimeMonthSchedule[];
   scheduledLogs?: ScheduledMaintenanceLog[];
+  scheduledItems?: ScheduledMaintenanceItem[];
   templateLogs?: TemplateLogEntry[];
   taskComments?: TaskComment[];
   filters: HistoryFilterOptions;
+}
+
+export interface DailyExportExtraData {
+  scheduledLogs?: ScheduledMaintenanceLog[];
+  scheduledItems?: ScheduledMaintenanceItem[];
+  templateLogs?: TemplateLogEntry[];
+  taskComments?: TaskComment[];
 }
 
 export interface ScheduledMaintenanceSlot {
@@ -143,16 +156,23 @@ export function completionToHistoryItem(completion: TaskCompletion): HistoryItem
   };
 }
 
+function formatDowntimeTaskTitle(task: DowntimeTask): string {
+  const locPart = task.location ? ` (${task.location})` : "";
+  return `P${task.phaseNumber} Studio ${task.studio}${locPart} · ${task.description}`;
+}
+
 /**
  * Builds maintenance history items for a date range [from, to], including:
  * - Every employee completion row for scheduled or historical maintenance
  * - Pending rows for enabled maintenance tasks with no completions on scheduled dates in [from, to]
+ * - Pending/completed rows from imported monthly Downtime schedules in [from, to]
  */
 export function buildMaintenanceRangeItems(
   maintenanceTasks: MaintenanceTask[],
   maintenanceCompletions: TaskCompletion[],
   from: string,
-  to: string
+  to: string,
+  downtimeSchedules?: DowntimeMonthSchedule[]
 ): HistoryItem[] {
   const items: HistoryItem[] = [];
   const emittedCompletionIds = new Set<string>();
@@ -198,6 +218,46 @@ export function buildMaintenanceRangeItems(
           completedAt: null,
           status: "Pending",
         });
+      }
+    }
+  }
+
+  if (Array.isArray(downtimeSchedules)) {
+    for (const schedule of downtimeSchedules) {
+      for (const task of schedule.tasks) {
+        if (!task.enabled) continue;
+        if (task.scheduledDate < from || task.scheduledDate > to) continue;
+
+        const matching = completionsInRange.filter(
+          (c) =>
+            c.taskId === task.id &&
+            c.scheduledDate === task.scheduledDate
+        );
+
+        if (matching.length > 0) {
+          for (const completion of matching) {
+            if (!emittedCompletionIds.has(completion.id)) {
+              emittedCompletionIds.add(completion.id);
+              items.push({
+                ...completionToHistoryItem(completion),
+                window: completion.window ?? task.window,
+              });
+            }
+          }
+        } else {
+          items.push({
+            id: `pending:downtime:${task.id}`,
+            occurrenceId: task.id,
+            taskId: task.id,
+            taskType: "MAINTENANCE",
+            taskTitle: formatDowntimeTaskTitle(task),
+            scheduledDate: task.scheduledDate,
+            window: task.window,
+            completedBy: null,
+            completedAt: null,
+            status: "Pending",
+          });
+        }
       }
     }
   }
@@ -283,7 +343,9 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
     dailyCompletions,
     maintenanceCompletions,
     maintenanceTasks,
+    downtimeSchedules,
     scheduledLogs,
+    scheduledItems,
     templateLogs,
     taskComments,
     filters,
@@ -300,13 +362,14 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
   }
 
   if (category === "ALL" || category === "MAINTENANCE") {
-    if (maintenanceTasks) {
+    if (maintenanceTasks || downtimeSchedules) {
       items.push(
         ...buildMaintenanceRangeItems(
-          maintenanceTasks,
+          maintenanceTasks ?? [],
           maintenanceCompletions,
           filters.from,
-          filters.to
+          filters.to,
+          downtimeSchedules
         )
       );
     } else {
@@ -322,17 +385,35 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
     (category === "ALL" || category === "SCHEDULED") &&
     Array.isArray(scheduledLogs)
   ) {
+    const scheduledItemsById = new Map<string, ScheduledMaintenanceItem>();
+    if (Array.isArray(scheduledItems)) {
+      for (const si of scheduledItems) {
+        scheduledItemsById.set(si.id, si);
+      }
+    }
+
     for (const log of scheduledLogs) {
-      const scheduledDate = getBucharestDate(new Date(log.changedAt));
+      const matchedItem = scheduledItemsById.get(log.itemId);
+      const changedDateObj = new Date(log.changedAt);
+      const scheduledDate = getBucharestDate(changedDateObj);
+      const scheduledTime = formatTimeInterval24h(
+        matchedItem?.scheduledTime ?? getBucharestTime(changedDateObj)
+      );
       const locPart = log.location ? ` (${log.location})` : "";
+      const catPart =
+        matchedItem?.category &&
+        !log.itemName.toLowerCase().includes(matchedItem.category.toLowerCase())
+          ? ` · ${matchedItem.category}`
+          : "";
       const notesPart = log.notes ? ` · ${log.notes}` : "";
       items.push({
         id: log.id,
         occurrenceId: log.itemId,
         taskId: log.itemId,
         taskType: "SCHEDULED",
-        taskTitle: `${log.itemName}${locPart}${notesPart}`,
+        taskTitle: `${log.itemName}${locPart}${catPart}${notesPart}`,
         scheduledDate,
+        scheduledTime,
         completedBy: log.changedBy,
         completedAt: log.changedAt,
         status: "Completed",
@@ -444,28 +525,75 @@ function applyAutoColumnWidths(
   });
 }
 
+function formatHistoryCategoryLabel(item: HistoryItem): string {
+  if (item.id.startsWith("comment:")) return "Comment";
+  switch (item.taskType) {
+    case "DAILY":
+      return "Daily Task";
+    case "SCHEDULED":
+      return "Scheduled Maintenance";
+    case "TEMPLATE":
+      return "Template";
+    case "MAINTENANCE":
+      return "Downtime";
+  }
+}
+
 /**
- * Generates an Excel (.xlsx) workbook buffer for Daily Tasks in [from, to].
+ * Generates an Excel (.xlsx) workbook buffer for Daily Operations in [from, to],
+ * including a combined "All Activity" sheet (Daily Tasks, Task Comments,
+ * Scheduled Maintenance, and Templates) plus per-category sheets.
+ * All dates use Romanian DD.MM.YYYY format and 24-hour HH:MM times.
  */
 export async function generateDailyExportBuffer(
   dailyCompletions: TaskCompletion[],
   from: string,
-  to: string
+  to: string,
+  extra: DailyExportExtraData = {}
 ): Promise<Uint8Array> {
-  const items = filterHistoryItems(
-    dailyCompletions
-      .filter((c) => c.taskType === "DAILY")
-      .map(completionToHistoryItem),
-    { from, to, category: "DAILY", sortOrder: "asc" }
-  );
+  const {
+    scheduledLogs = [],
+    scheduledItems = [],
+    templateLogs = [],
+    taskComments = [],
+  } = extra;
+
+  const allItems = buildUnifiedHistory({
+    dailyCompletions,
+    maintenanceCompletions: [],
+    scheduledLogs,
+    scheduledItems,
+    templateLogs,
+    taskComments,
+    filters: {
+      from,
+      to,
+      category: "ALL",
+      sortOrder: "asc",
+    },
+  });
+
+  const dailyOnlyItems = buildUnifiedHistory({
+    dailyCompletions,
+    maintenanceCompletions: [],
+    taskComments,
+    filters: {
+      from,
+      to,
+      category: "DAILY",
+      sortOrder: "asc",
+    },
+  });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "EGMT-Activity";
   workbook.created = new Date();
 
-  const worksheet = workbook.addWorksheet("Daily Tasks");
-  worksheet.columns = [
-    { header: "Task Title", key: "taskTitle", width: 32 },
+  // 1. Primary Combined "All Activity" Worksheet
+  const allSheet = workbook.addWorksheet("All Activity");
+  allSheet.columns = [
+    { header: "Category", key: "category", width: 22 },
+    { header: "Task Title", key: "taskTitle", width: 42 },
     { header: "Scheduled Date", key: "scheduledDate", width: 16 },
     { header: "Scheduled Time", key: "scheduledTime", width: 16 },
     { header: "Completed By", key: "completedBy", width: 24 },
@@ -477,11 +605,12 @@ export async function generateDailyExportBuffer(
     { header: "Status", key: "status", width: 14 },
   ];
 
-  for (const item of items) {
-    worksheet.addRow({
+  for (const item of allItems) {
+    allSheet.addRow({
+      category: formatHistoryCategoryLabel(item),
       taskTitle: item.taskTitle,
       scheduledDate: formatDisplayDate(item.scheduledDate),
-      scheduledTime: item.scheduledTime ?? "",
+      scheduledTime: formatTimeInterval24h(item.scheduledTime ?? ""),
       completedBy: item.completedBy ?? "",
       completedAt: item.completedAt
         ? formatBucharestDateTime(item.completedAt)
@@ -489,9 +618,142 @@ export async function generateDailyExportBuffer(
       status: item.status,
     });
   }
+  styleHeaderRow(allSheet, 7);
+  applyAutoColumnWidths(allSheet, 14, 60);
 
-  styleHeaderRow(worksheet, 6);
-  applyAutoColumnWidths(worksheet);
+  // 2. "Daily Tasks" Worksheet (Daily completions & comments)
+  const dailySheet = workbook.addWorksheet("Daily Tasks");
+  dailySheet.columns = [
+    { header: "Task Title", key: "taskTitle", width: 36 },
+    { header: "Scheduled Date", key: "scheduledDate", width: 16 },
+    { header: "Scheduled Time", key: "scheduledTime", width: 16 },
+    { header: "Completed By", key: "completedBy", width: 24 },
+    {
+      header: "Completed At (Europe/Bucharest)",
+      key: "completedAt",
+      width: 28,
+    },
+    { header: "Status", key: "status", width: 14 },
+  ];
+
+  for (const item of dailyOnlyItems) {
+    dailySheet.addRow({
+      taskTitle: item.taskTitle,
+      scheduledDate: formatDisplayDate(item.scheduledDate),
+      scheduledTime: formatTimeInterval24h(item.scheduledTime ?? ""),
+      completedBy: item.completedBy ?? "",
+      completedAt: item.completedAt
+        ? formatBucharestDateTime(item.completedAt)
+        : "",
+      status: item.status,
+    });
+  }
+  styleHeaderRow(dailySheet, 6);
+  applyAutoColumnWidths(dailySheet, 14, 56);
+
+  // 3. "Scheduled Maintenance" Worksheet
+  const scheduledItemsById = new Map<string, ScheduledMaintenanceItem>();
+  for (const si of scheduledItems) {
+    scheduledItemsById.set(si.id, si);
+  }
+  const scheduledLogsInRange = scheduledLogs
+    .map((log) => ({
+      log,
+      bucharestDate: getBucharestDate(new Date(log.changedAt)),
+      bucharestTime: getBucharestTime(new Date(log.changedAt)),
+    }))
+    .filter(
+      (entry) => entry.bucharestDate >= from && entry.bucharestDate <= to
+    )
+    .sort((a, b) => {
+      if (a.bucharestDate !== b.bucharestDate) {
+        return a.bucharestDate.localeCompare(b.bucharestDate);
+      }
+      const timeCmp = a.log.changedAt.localeCompare(b.log.changedAt);
+      if (timeCmp !== 0) return timeCmp;
+      return a.log.itemName.localeCompare(b.log.itemName);
+    });
+
+  const scheduledSheet = workbook.addWorksheet("Scheduled Maintenance");
+  scheduledSheet.columns = [
+    { header: "Item", key: "itemName", width: 20 },
+    { header: "Category", key: "category", width: 24 },
+    { header: "Location", key: "location", width: 18 },
+    { header: "Date", key: "scheduledDate", width: 16 },
+    { header: "Time (24h)", key: "scheduledTime", width: 14 },
+    { header: "Completed By", key: "completedBy", width: 24 },
+    {
+      header: "Completed At (Europe/Bucharest)",
+      key: "completedAt",
+      width: 28,
+    },
+    { header: "Notes", key: "notes", width: 32 },
+  ];
+
+  for (const { log, bucharestDate, bucharestTime } of scheduledLogsInRange) {
+    const matchedItem = scheduledItemsById.get(log.itemId);
+    scheduledSheet.addRow({
+      itemName: log.itemName,
+      category: matchedItem?.category ?? "Scheduled Maintenance",
+      location: log.location,
+      scheduledDate: formatDisplayDate(bucharestDate),
+      scheduledTime: formatTimeInterval24h(
+        matchedItem?.scheduledTime ?? bucharestTime
+      ),
+      completedBy: log.changedBy,
+      completedAt: formatBucharestDateTime(log.changedAt),
+      notes: log.notes ?? "",
+    });
+  }
+  styleHeaderRow(scheduledSheet, 8);
+  applyAutoColumnWidths(scheduledSheet, 14, 56);
+
+  // 4. "Templates" Worksheet
+  const templateLogsInRange = templateLogs
+    .filter((entry) => entry.loggedDate >= from && entry.loggedDate <= to)
+    .sort((a, b) => {
+      if (a.loggedDate !== b.loggedDate) {
+        return a.loggedDate.localeCompare(b.loggedDate);
+      }
+      const timeCmp = a.loggedAt.localeCompare(b.loggedAt);
+      if (timeCmp !== 0) return timeCmp;
+      return a.optionName.localeCompare(b.optionName);
+    });
+
+  const templatesSheet = workbook.addWorksheet("Templates");
+  templatesSheet.columns = [
+    { header: "Category", key: "category", width: 20 },
+    { header: "Template", key: "optionName", width: 26 },
+    { header: "Studio", key: "studio", width: 14 },
+    { header: "Date", key: "loggedDate", width: 16 },
+    { header: "Time (24h)", key: "loggedTime", width: 14 },
+    { header: "Completed By", key: "completedBy", width: 26 },
+    { header: "Old Serial Number", key: "oldSn", width: 20 },
+    { header: "New Serial Number", key: "newSn", width: 20 },
+    { header: "Comment", key: "comment", width: 32 },
+    { header: "Photos", key: "photos", width: 24 },
+  ];
+
+  for (const entry of templateLogsInRange) {
+    const photoSummary =
+      entry.photos && entry.photos.length > 0
+        ? `${entry.photos.length} (${entry.photos.map((p) => p.label).join(", ")})`
+        : "";
+    templatesSheet.addRow({
+      category: entry.category,
+      optionName: entry.optionName,
+      studio: entry.studio,
+      loggedDate: formatDisplayDate(entry.loggedDate),
+      loggedTime: getBucharestTime(new Date(entry.loggedAt)),
+      completedBy: entry.completedBy.join(", "),
+      oldSn: entry.oldSerialNumber ?? "",
+      newSn: entry.newSerialNumber ?? "",
+      comment: entry.comment ?? "",
+      photos: photoSummary,
+    });
+  }
+  styleHeaderRow(templatesSheet, 10);
+  applyAutoColumnWidths(templatesSheet, 14, 56);
 
   const rawBuffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(rawBuffer);
@@ -500,18 +762,21 @@ export async function generateDailyExportBuffer(
 /**
  * Generates an Excel (.xlsx) workbook buffer for Downtime Maintenance in [from, to],
  * including every employee completion row and pending scheduled occurrences.
+ * All dates use Romanian DD.MM.YYYY format and 24-hour HH:MM times.
  */
 export async function generateDowntimeExportBuffer(
   maintenanceTasks: MaintenanceTask[],
   maintenanceCompletions: TaskCompletion[],
   from: string,
-  to: string
+  to: string,
+  downtimeSchedules?: DowntimeMonthSchedule[]
 ): Promise<Uint8Array> {
   const rawItems = buildMaintenanceRangeItems(
     maintenanceTasks,
     maintenanceCompletions,
     from,
-    to
+    to,
+    downtimeSchedules
   );
   const items = filterHistoryItems(rawItems, {
     from,
