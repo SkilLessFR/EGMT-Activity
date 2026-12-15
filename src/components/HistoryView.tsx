@@ -13,6 +13,7 @@ import {
   fetchHistory,
   getErrorMessage,
 } from "../api/client";
+import { APP_USAGE_START_DATE } from "../domain/history";
 import {
   formatBucharestDateTime,
   formatDisplayDate,
@@ -53,8 +54,11 @@ export function HistoryView({ roster }: HistoryViewProps) {
   const today = useMemo(() => getBucharestDate(), []);
   const monthStart = `${today.slice(0, 7)}-01`;
 
-  const [fromDate, setFromDate] = useState(monthStart);
-  const [toDate, setToDate] = useState(today);
+  const clampFromStart = (isoDate: string) =>
+    isoDate && isoDate < APP_USAGE_START_DATE ? APP_USAGE_START_DATE : isoDate;
+
+  const [fromDate, setFromDate] = useState(() => clampFromStart(monthStart));
+  const [toDate, setToDate] = useState(() => clampFromStart(today));
   const [employeeFilter, setEmployeeFilter] = useState("");
   const [taskSearch, setTaskSearch] = useState("");
   const [category, setCategory] = useState<HistoryCategory>("ALL");
@@ -101,13 +105,15 @@ export function HistoryView({ roster }: HistoryViewProps) {
   }, [roster, items]);
 
   const handleExport = async (type: "daily" | "downtime") => {
+    const effectiveFrom = clampFromStart(fromDate);
+    const effectiveTo = clampFromStart(toDate);
     setExportingType(type);
     try {
-      await downloadHistoryExport({ type, from: fromDate, to: toDate });
+      await downloadHistoryExport({ type, from: effectiveFrom, to: effectiveTo });
       showToast({
         tone: "success",
         title: type === "daily" ? "Daily Tasks exported" : "Downtime exported",
-        description: `${formatDisplayDate(fromDate)} to ${formatDisplayDate(toDate)} (.xlsx)`,
+        description: `${formatDisplayDate(effectiveFrom)} to ${formatDisplayDate(effectiveTo)} (.xlsx)`,
       });
     } catch (err) {
       showToast({
@@ -120,16 +126,19 @@ export function HistoryView({ roster }: HistoryViewProps) {
     }
   };
 
-  const applyPreset = (preset: "today" | "7d" | "month") => {
+  const applyPreset = (preset: "today" | "7d" | "month" | "all") => {
     if (preset === "today") {
-      setFromDate(today);
-      setToDate(today);
+      setFromDate(clampFromStart(today));
+      setToDate(clampFromStart(today));
     } else if (preset === "7d") {
-      setFromDate(shiftIsoDate(today, -6));
-      setToDate(today);
+      setFromDate(clampFromStart(shiftIsoDate(today, -6)));
+      setToDate(clampFromStart(today));
+    } else if (preset === "month") {
+      setFromDate(clampFromStart(monthStart));
+      setToDate(clampFromStart(today));
     } else {
-      setFromDate(monthStart);
-      setToDate(today);
+      setFromDate(APP_USAGE_START_DATE);
+      setToDate(clampFromStart(today));
     }
   };
 
@@ -237,12 +246,23 @@ export function HistoryView({ roster }: HistoryViewProps) {
               type="button"
               onClick={() => applyPreset("month")}
               className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                fromDate === monthStart && toDate === today
+                fromDate === clampFromStart(monthStart) && toDate === clampFromStart(today)
                   ? "bg-white/[0.1] text-zinc-100"
                   : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
               }`}
             >
               This Month
+            </button>
+            <button
+              type="button"
+              onClick={() => applyPreset("all")}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                fromDate === APP_USAGE_START_DATE && toDate === clampFromStart(today)
+                  ? "bg-white/[0.1] text-zinc-100"
+                  : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
+              }`}
+            >
+              Since {formatDisplayDate(APP_USAGE_START_DATE).slice(0, 5)}
             </button>
           </div>
         </div>
@@ -252,8 +272,9 @@ export function HistoryView({ roster }: HistoryViewProps) {
             <label className="mb-1 block text-xs font-medium text-zinc-400">From Date</label>
             <input
               type="date"
+              min={APP_USAGE_START_DATE}
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={(e) => setFromDate(clampFromStart(e.target.value))}
               className={`${inputClassName} font-mono tabular-nums`}
             />
           </div>
@@ -262,8 +283,9 @@ export function HistoryView({ roster }: HistoryViewProps) {
             <label className="mb-1 block text-xs font-medium text-zinc-400">To Date</label>
             <input
               type="date"
+              min={APP_USAGE_START_DATE}
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => setToDate(clampFromStart(e.target.value))}
               className={`${inputClassName} font-mono tabular-nums`}
             />
           </div>
