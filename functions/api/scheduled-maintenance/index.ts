@@ -11,6 +11,7 @@ import { autoCompletePastRouletteDowntimeTasks } from "../_lib/downtimeAutoCompl
 import {
   errorResponse,
   isNonEmptyString,
+  isValidIsoDate,
   isValidTargetShift,
   isValidTimeHHMM,
   jsonResponse,
@@ -148,6 +149,11 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     ...(isValidTimeHHMM(body.scheduledTime)
       ? { scheduledTime: body.scheduledTime }
       : {}),
+    ...(body.nextDueDateOverride === null || body.nextDueDateOverride === ""
+      ? { nextDueDateOverride: null }
+      : isValidIsoDate(body.nextDueDateOverride)
+        ? { nextDueDateOverride: body.nextDueDateOverride }
+        : {}),
     updatedAt: new Date().toISOString(),
   };
 

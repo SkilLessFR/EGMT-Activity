@@ -295,6 +295,7 @@ export interface ScheduledMaintenanceItem {
   inUse: boolean;
   targetShift?: TargetShift;
   scheduledTime?: string; // HH:MM
+  nextDueDateOverride?: string | null; // YYYY-MM-DD manual admin override, cleared on next log
   createdAt: string;
   updatedAt: string;
 }
@@ -334,6 +335,7 @@ export interface CreateScheduledItemRequest {
   inUse?: boolean;
   targetShift?: TargetShift;
   scheduledTime?: string;
+  nextDueDateOverride?: string | null;
 }
 
 export interface CreateScheduledLogRequest {

@@ -164,6 +164,7 @@ export function ScheduledMaintenanceView({
   const [itemInUse, setItemInUse] = useState(true);
   const [itemTargetShift, setItemTargetShift] = useState<TargetShift>("M");
   const [itemScheduledTime, setItemScheduledTime] = useState("08:00");
+  const [itemNextDueOverride, setItemNextDueOverride] = useState("");
   const [savingItem, setSavingItem] = useState(false);
   const [deletingItem, setDeletingItem] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -334,6 +335,7 @@ export function ScheduledMaintenanceView({
       setItemInUse(item.inUse);
       setItemTargetShift(item.targetShift ?? "M");
       setItemScheduledTime(item.scheduledTime ?? "08:00");
+      setItemNextDueOverride(item.nextDueDateOverride ?? "");
     } else {
       setItemName("");
       setItemCategory("Roulette Ball Change");
@@ -343,6 +345,7 @@ export function ScheduledMaintenanceView({
       setItemInUse(true);
       setItemTargetShift("M");
       setItemScheduledTime("08:00");
+      setItemNextDueOverride("");
     }
     setItemModalOpen(true);
   };
@@ -373,6 +376,9 @@ export function ScheduledMaintenanceView({
           inUse: itemInUse,
           targetShift: itemTargetShift,
           scheduledTime: itemScheduledTime,
+          ...(isAdmin
+            ? { nextDueDateOverride: itemNextDueOverride || null }
+            : {}),
         });
         setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
         showToast({ tone: "success", title: "Item updated" });
@@ -386,6 +392,9 @@ export function ScheduledMaintenanceView({
           inUse: itemInUse,
           targetShift: itemTargetShift,
           scheduledTime: itemScheduledTime,
+          ...(isAdmin
+            ? { nextDueDateOverride: itemNextDueOverride || null }
+            : {}),
         });
         setItems((prev) => [...prev, created]);
         showToast({ tone: "success", title: "Scheduled item added" });
@@ -1228,6 +1237,36 @@ export function ScheduledMaintenanceView({
             />
             <span>In active use</span>
           </label>
+
+          {isAdmin && editingItem && (
+            <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-amber-200">
+                  Next Due Date (Admin override)
+                </label>
+                {itemNextDueOverride && (
+                  <button
+                    type="button"
+                    onClick={() => setItemNextDueOverride("")}
+                    className="text-[11px] text-amber-300/80 underline-offset-2 hover:text-amber-200 hover:underline"
+                  >
+                    Reset to auto
+                  </button>
+                )}
+              </div>
+              <input
+                type="date"
+                value={itemNextDueOverride}
+                onChange={(e) => setItemNextDueOverride(e.target.value)}
+                className={inputClassName}
+              />
+              <p className="mt-1.5 text-[11px] text-zinc-400">
+                {itemTargetShift === "N" && itemScheduledTime < "06:00"
+                  ? "For 00:00–05:59 night shift, pick the post-midnight date (e.g. Mon 21.12 shows on Sun 20.12 Night tab). Clears automatically when a new change is logged."
+                  : "Overrides the calculated next due date until the next change is logged."}
+              </p>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
             {editingItem ? (

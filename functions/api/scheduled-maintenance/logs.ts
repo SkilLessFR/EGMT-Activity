@@ -74,10 +74,19 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const nextLogs = [log, ...existingLogs].sort((a, b) =>
     b.changedAt.localeCompare(a.changedAt)
   );
-  await Promise.all([
+  const writes: Promise<void>[] = [
     kv.put(KV_KEYS.scheduledLogs, JSON.stringify(nextLogs)),
     bumpSyncVersion(kv),
-  ]);
+  ];
+  if (item.nextDueDateOverride) {
+    const nextItems = items.map((i) =>
+      i.id === item.id
+        ? { ...i, nextDueDateOverride: null, updatedAt: now }
+        : i
+    );
+    writes.push(kv.put(KV_KEYS.scheduledItems, JSON.stringify(nextItems)));
+  }
+  await Promise.all(writes);
 
   return jsonResponse({ log }, 201);
 };

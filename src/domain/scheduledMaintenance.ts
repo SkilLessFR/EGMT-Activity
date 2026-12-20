@@ -245,7 +245,12 @@ export function computeScheduledMaintenanceStatus(
     };
   }
 
-  if (!lastLog) {
+  const overrideDate =
+    item.nextDueDateOverride && /^\d{4}-\d{2}-\d{2}$/.test(item.nextDueDateOverride)
+      ? item.nextDueDateOverride
+      : null;
+
+  if (!lastLog && !overrideDate) {
     return {
       item,
       status: "grey",
@@ -257,13 +262,13 @@ export function computeScheduledMaintenanceStatus(
     };
   }
 
-  const nextDueAt = getNextDueIsoFromAnchor(
-    lastLog.changedAt,
-    item.cycleDays,
-    item
-  );
+  const nextDueAt = overrideDate
+    ? `${overrideDate}T00:00:00.000Z`
+    : getNextDueIsoFromAnchor(lastLog!.changedAt, item.cycleDays, item);
   const daysRemaining = calendarDaysBetweenBucharest(nowIso, nextDueAt);
-  const daysElapsed = calendarDaysBetweenBucharest(lastLog.changedAt, nowIso);
+  const daysElapsed = lastLog
+    ? calendarDaysBetweenBucharest(lastLog.changedAt, nowIso)
+    : 0;
   const status = calculateScheduledStatus(nextDueAt, nowIso, item.warningDays);
   const clampedRemaining = Math.max(0, Math.min(item.cycleDays, daysRemaining));
   const progressPercent = Math.round(
@@ -329,20 +334,26 @@ export function generateScheduledDailyOccurrences(params: {
     const lastLogDate = lastLog
       ? getBucharestDate(new Date(lastLog.changedAt))
       : null;
-    const nextDueDate = lastLog
-      ? getBucharestDate(
-          new Date(
-            getNextDueIsoFromAnchor(lastLog.changedAt, item.cycleDays, item)
+    const overrideDate =
+      item.nextDueDateOverride && /^\d{4}-\d{2}-\d{2}$/.test(item.nextDueDateOverride)
+        ? item.nextDueDateOverride
+        : null;
+    const nextDueDate = overrideDate
+      ? overrideDate
+      : lastLog
+        ? getBucharestDate(
+            new Date(
+              getNextDueIsoFromAnchor(lastLog.changedAt, item.cycleDays, item)
+            )
           )
-        )
-      : null;
+        : null;
 
     const completedOnSelected = lastLog !== null && lastLogDate === selectedDate;
     const dueOnSelected = nextDueDate !== null && nextDueDate === selectedDate;
     const overdueShownToday =
       selectedDate === nowDate &&
       ((nextDueDate !== null && nextDueDate < selectedDate) ||
-        lastLog === null);
+        (lastLog === null && overrideDate === null));
 
     if (!completedOnSelected && !dueOnSelected && !overdueShownToday) {
       continue;

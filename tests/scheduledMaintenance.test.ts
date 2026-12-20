@@ -256,4 +256,48 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
       getScheduledItemIdsForDowntimeTask("P1 Studio 28 (B-1) · Cleaning")
     ).toEqual([]);
   });
+
+  it("honors nextDueDateOverride in both status and daily occurrences", () => {
+    const diceItem = {
+      ...DEFAULT_ROULETTE_ITEMS[0],
+      id: "dice-a45",
+      name: "Dice Change A45 MSB",
+      category: "Dice Change",
+      cycleDays: 7,
+      targetShift: "N" as const,
+      scheduledTime: "00:00",
+      nextDueDateOverride: "2026-12-21",
+    };
+
+    const logs: ScheduledMaintenanceLog[] = [
+      {
+        id: "log-old",
+        itemId: "dice-a45",
+        itemName: "Dice Change A45 MSB",
+        location: "Afi",
+        changedAt: "2026-12-14T20:00:00.000Z", // normally nextDue = 2026-12-22
+        changedBy: "Auto (DT)",
+        createdAt: "2026-12-14T20:00:00.000Z",
+      },
+    ];
+
+    const status = computeScheduledMaintenanceStatus(
+      diceItem,
+      logs,
+      "2026-12-20T20:00:00.000Z"
+    );
+    expect(status.nextDueAt).toBe("2026-12-21T00:00:00.000Z");
+    expect(status.daysRemaining).toBe(1);
+
+    const occs = generateScheduledDailyOccurrences({
+      items: [diceItem],
+      logs,
+      selectedDate: "2026-12-21",
+      nowDate: "2026-12-20",
+      nowTime: "22:00",
+    });
+    expect(occs).toHaveLength(1);
+    expect(occs[0].scheduledDate).toBe("2026-12-21");
+    expect(occs[0].scheduledTime).toBe("00:00");
+  });
 });
