@@ -1,6 +1,7 @@
 import {
   getBucharestDate,
   getBucharestTime,
+  getNextCalendarDate,
   getPreviousCalendarDate,
 } from "../shared/timezone";
 import type {
@@ -17,6 +18,7 @@ import {
   computeDailyOccurrenceStatus,
   getCurrentShiftWindow,
   getEligibleEmployeesForDailyTask,
+  parseTimeToMinutes,
 } from "./dailySchedule";
 
 export const DEFAULT_CYCLE_DAYS = 5;
@@ -106,6 +108,53 @@ export function addDaysToIsoDate(isoTimestamp: string, days: number): string {
   return d.toISOString();
 }
 
+/**
+ * Resolves the effective cycle-anchor calendar date (YYYY-MM-DD in Europe/Bucharest)
+ * for a scheduled maintenance log entry.
+ *
+ * Night-shift items planned for the post-midnight half (00:00–05:59, default "00:00")
+ * appear on the previous evening's Night shift tab (22:00–06:00). If someone logs
+ * completion early between 22:00 and 23:59, anchor the next due date to the next
+ * calendar day (D+1) so the cycle does not drift 1 day earlier.
+ */
+export function getEffectiveCycleAnchorDate(
+  changedAtIso: string,
+  item?: Pick<ScheduledMaintenanceItem, "targetShift" | "scheduledTime">
+): string {
+  const dt = new Date(changedAtIso);
+  const dateStr = getBucharestDate(dt);
+  const timeStr = getBucharestTime(dt);
+  const mins = parseTimeToMinutes(timeStr);
+
+  if (mins < 22 * 60) {
+    return dateStr;
+  }
+
+  const effectiveShift: TargetShift =
+    item?.targetShift ?? getCurrentShiftWindow(timeStr).primaryShift;
+  if (effectiveShift !== "N") {
+    return dateStr;
+  }
+
+  const effectiveScheduledTime =
+    item?.scheduledTime ?? defaultScheduledTimeForShift("N");
+  const isPostMidnightSchedule =
+    parseTimeToMinutes(effectiveScheduledTime) < 6 * 60;
+
+  return isPostMidnightSchedule ? getNextCalendarDate(dateStr) : dateStr;
+}
+
+export function getNextDueIsoFromAnchor(
+  changedAtIso: string,
+  cycleDays: number,
+  item?: Pick<ScheduledMaintenanceItem, "targetShift" | "scheduledTime">
+): string {
+  const anchorDate = getEffectiveCycleAnchorDate(changedAtIso, item);
+  const d = new Date(`${anchorDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + cycleDays);
+  return d.toISOString();
+}
+
 export function calendarDaysBetweenBucharest(fromIso: string, toIso: string): number {
   return Math.round((bucharestDayMs(toIso) - bucharestDayMs(fromIso)) / 86_400_000);
 }
@@ -178,7 +227,11 @@ export function computeScheduledMaintenanceStatus(
     };
   }
 
-  const nextDueAt = addDaysToIsoDate(lastLog.changedAt, item.cycleDays);
+  const nextDueAt = getNextDueIsoFromAnchor(
+    lastLog.changedAt,
+    item.cycleDays,
+    item
+  );
   const daysRemaining = calendarDaysBetweenBucharest(nowIso, nextDueAt);
   const daysElapsed = calendarDaysBetweenBucharest(lastLog.changedAt, nowIso);
   const status = calculateScheduledStatus(nextDueAt, nowIso, item.warningDays);
@@ -248,7 +301,9 @@ export function generateScheduledDailyOccurrences(params: {
       : null;
     const nextDueDate = lastLog
       ? getBucharestDate(
-          new Date(addDaysToIsoDate(lastLog.changedAt, item.cycleDays))
+          new Date(
+            getNextDueIsoFromAnchor(lastLog.changedAt, item.cycleDays, item)
+          )
         )
       : null;
 

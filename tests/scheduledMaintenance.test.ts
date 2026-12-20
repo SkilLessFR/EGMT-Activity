@@ -3,6 +3,7 @@ import {
   DEFAULT_ROULETTE_ITEMS,
   computeScheduledMaintenanceStatus,
   generateScheduledDailyOccurrences,
+  getEffectiveCycleAnchorDate,
 } from "../src/domain/scheduledMaintenance";
 import type { ScheduledMaintenanceLog } from "../src/shared/types";
 
@@ -92,16 +93,103 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
       },
     ];
 
+    // 23:15 on Nov 25 anchors to Nov 26 (the post-midnight half of that night shift),
+    // so +5 days lands on 2026-12-01 at 00:00 (shown on the Nov 30 Night shift tab).
     const occs = generateScheduledDailyOccurrences({
       items: [diceItem],
       logs,
-      selectedDate: "2026-11-30",
-      nowDate: "2026-11-30",
+      selectedDate: "2026-12-01",
+      nowDate: "2026-12-01",
       nowTime: "00:10",
     });
 
     expect(occs).toHaveLength(1);
     expect(occs[0].targetShift).toBe("N");
     expect(occs[0].scheduledTime).toBe("00:00");
+  });
+
+  it("anchors early pre-midnight (22:00-23:59) clicks on post-midnight Night items to the next calendar day so the cycle never drifts", () => {
+    const diceItem = {
+      ...DEFAULT_ROULETTE_ITEMS[0],
+      id: "dice-mbc",
+      name: "Dice Change MBC 37",
+      category: "Dice Change",
+      cycleDays: 7,
+      targetShift: "N" as const,
+      scheduledTime: "00:00",
+    };
+
+    // Clicked early at 2026-12-13 23:21 Europe/Bucharest (UTC+2 -> 21:21Z)
+    const earlyLogs: ScheduledMaintenanceLog[] = [
+      {
+        id: "log-early",
+        itemId: "dice-mbc",
+        itemName: "Dice Change MBC 37",
+        location: "Rahova",
+        changedAt: "2026-12-13T21:21:00.000Z",
+        changedBy: "Test Tech",
+        createdAt: "2026-12-13T21:21:00.000Z",
+      },
+    ];
+
+    expect(getEffectiveCycleAnchorDate("2026-12-13T21:21:00.000Z", diceItem)).toBe(
+      "2026-12-14"
+    );
+
+    const status = computeScheduledMaintenanceStatus(
+      diceItem,
+      earlyLogs,
+      "2026-12-20T10:00:00.000Z"
+    );
+    expect(status.nextDueAt).toBe("2026-12-21T00:00:00.000Z");
+    expect(status.daysRemaining).toBe(1);
+
+    // Must NOT appear as due on 2026-12-20 (Dec 19 N tab)
+    expect(
+      generateScheduledDailyOccurrences({
+        items: [diceItem],
+        logs: earlyLogs,
+        selectedDate: "2026-12-20",
+        nowDate: "2026-12-20",
+        nowTime: "10:00",
+      })
+    ).toHaveLength(0);
+
+    // Must appear as due on 2026-12-21 (Dec 20 N tab)
+    const dueOnDec21 = generateScheduledDailyOccurrences({
+      items: [diceItem],
+      logs: earlyLogs,
+      selectedDate: "2026-12-21",
+      nowDate: "2026-12-20",
+      nowTime: "22:00",
+    });
+    expect(dueOnDec21).toHaveLength(1);
+    expect(dueOnDec21[0].scheduledDate).toBe("2026-12-21");
+    expect(dueOnDec21[0].scheduledTime).toBe("00:00");
+  });
+
+  it("also protects Night items with unset targetShift/scheduledTime and leaves pre-midnight schedules unchanged", () => {
+    const unsetItem = {
+      ...DEFAULT_ROULETTE_ITEMS[4], // RA 31.3 without targetShift/scheduledTime
+      cycleDays: 5,
+    };
+    // 2026-12-09 23:51 Europe/Bucharest (21:51Z) -> anchors to 2026-12-10
+    expect(getEffectiveCycleAnchorDate("2026-12-09T21:51:00.000Z", unsetItem)).toBe(
+      "2026-12-10"
+    );
+    // 2026-12-10 00:10 Europe/Bucharest (22:10Z) -> stays 2026-12-10
+    expect(getEffectiveCycleAnchorDate("2026-12-09T22:10:00.000Z", unsetItem)).toBe(
+      "2026-12-10"
+    );
+
+    const preMidnightItem = {
+      ...DEFAULT_ROULETTE_ITEMS[0],
+      targetShift: "N" as const,
+      scheduledTime: "22:30",
+    };
+    // Explicitly scheduled at 22:30 -> stays on the same calendar day
+    expect(
+      getEffectiveCycleAnchorDate("2026-12-13T20:30:00.000Z", preMidnightItem)
+    ).toBe("2026-12-13");
   });
 });
