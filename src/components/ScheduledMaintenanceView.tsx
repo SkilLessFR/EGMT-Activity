@@ -21,13 +21,16 @@ import {
   getErrorMessage,
   logScheduledMaintenanceChange,
   updateScheduledItem,
+  updateScheduledMaintenanceLog,
 } from "../api/client";
 import { computeScheduledMaintenanceStatus } from "../domain/scheduledMaintenance";
 import { useRealtimeSync } from "../hooks/useRealtimeSync";
 import {
+  bucharestDateTimeToIso,
   formatBucharestDateTime,
   formatDisplayDate,
   getBucharestDate,
+  getBucharestNowParts,
   getPreviousCalendarDate,
 } from "../shared/timezone";
 import type {
@@ -39,6 +42,7 @@ import type {
   TargetShift,
   TaskComment,
 } from "../shared/types";
+import { ADMIN_PIN } from "./AdminPinModal";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import {
   Button,
@@ -136,6 +140,18 @@ export function ScheduledMaintenanceView({
     label: string;
   } | null>(null);
   const [deletingHistoryEntry, setDeletingHistoryEntry] = useState(false);
+
+  // Edit History Log Modal (admin)
+  const [editLogTarget, setEditLogTarget] = useState<{
+    id: string;
+    author: string;
+    timestamp: string;
+  } | null>(null);
+  const [editLogBy, setEditLogBy] = useState("");
+  const [editLogDate, setEditLogDate] = useState("");
+  const [editLogTime, setEditLogTime] = useState("00:00");
+  const [savingEditLog, setSavingEditLog] = useState(false);
+  const [editLogError, setEditLogError] = useState<string | null>(null);
 
   // Add / Edit Item Modal
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -476,6 +492,58 @@ export function ScheduledMaintenanceView({
       b.timestamp.localeCompare(a.timestamp)
     );
   }, [targetHistoryLogs, historyComments]);
+
+  const openEditLogModal = (entry: { rawId: string; author: string; timestamp: string }) => {
+    const parts = getBucharestNowParts(new Date(entry.timestamp));
+    setEditLogTarget({
+      id: entry.rawId,
+      author: entry.author,
+      timestamp: entry.timestamp,
+    });
+    setEditLogBy(entry.author);
+    setEditLogDate(parts.date);
+    setEditLogTime(parts.time);
+    setEditLogError(null);
+  };
+
+  const handleSaveEditLog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editLogTarget) return;
+    setEditLogError(null);
+    const trimmedBy = editLogBy.trim();
+    if (!trimmedBy) {
+      setEditLogError("Technician name is required.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editLogDate) || !/^\d{2}:\d{2}$/.test(editLogTime)) {
+      setEditLogError("Please enter a valid date and 24-hour time.");
+      return;
+    }
+    setSavingEditLog(true);
+    try {
+      const nextChangedAt = bucharestDateTimeToIso(editLogDate, editLogTime);
+      const updated = await updateScheduledMaintenanceLog({
+        id: editLogTarget.id,
+        changedBy: trimmedBy,
+        changedAt: nextChangedAt,
+        adminPin: ADMIN_PIN,
+      });
+      setLogs((prev) =>
+        prev
+          .map((l) => (l.id === updated.id ? updated : l))
+          .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
+      );
+      showToast({
+        tone: "success",
+        title: "History entry updated",
+      });
+      setEditLogTarget(null);
+    } catch (err) {
+      setEditLogError(getErrorMessage(err));
+    } finally {
+      setSavingEditLog(false);
+    }
+  };
 
   const handleConfirmDeleteHistoryEntry = async () => {
     if (!deleteHistoryTarget) return;
@@ -958,10 +1026,21 @@ export function ScheduledMaintenanceView({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <span className="font-mono tabular-nums text-zinc-400">
                       {formatBucharestDateTime(entry.timestamp)}
                     </span>
+                    {isAdmin && entry.kind === "log" && (
+                      <button
+                        type="button"
+                        onClick={() => openEditLogModal(entry)}
+                        className="rounded p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-100"
+                        aria-label={`Edit entry by ${entry.author}`}
+                        title="Edit entry"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     {isAdmin && (
                       <button
                         type="button"
@@ -1195,6 +1274,73 @@ export function ScheduledMaintenanceView({
         onConfirm={() => void handleConfirmDeleteHistoryEntry()}
         onCancel={() => setDeleteHistoryTarget(null)}
       />
+
+      <Modal
+        isOpen={editLogTarget !== null}
+        onClose={() => setEditLogTarget(null)}
+        title="Edit History Entry"
+        subtitle={historyTarget ? `${historyTarget.name} (${historyTarget.location})` : undefined}
+        icon={<Edit2 className="h-4 w-4" />}
+      >
+        <form onSubmit={handleSaveEditLog} className="space-y-4">
+          {editLogError && (
+            <div className="flex items-center gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+              <span>{editLogError}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              Changed by
+            </label>
+            <input
+              type="text"
+              list="edit-log-roster-list"
+              value={editLogBy}
+              onChange={(e) => setEditLogBy(e.target.value)}
+              className={inputClassName}
+              required
+            />
+            {rosterEmployees.length > 0 && (
+              <datalist id="edit-log-roster-list">
+                {rosterEmployees.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              Date & Time (24-hour, Bucharest)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={editLogDate}
+                onChange={(e) => setEditLogDate(e.target.value)}
+                className={`${inputClassName} w-auto flex-1`}
+                required
+              />
+              <Time24Input
+                value={editLogTime}
+                onChange={setEditLogTime}
+                ariaLabel="Edit change time"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-white/[0.06] pt-3">
+            <Button type="button" variant="ghost" onClick={() => setEditLogTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={savingEditLog}>
+              {savingEditLog ? "Saving..." : "Save Changes"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

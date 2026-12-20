@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Download,
+  Edit2,
   History,
   Loader2,
   RefreshCw,
@@ -16,12 +17,16 @@ import {
   downloadHistoryExport,
   fetchHistory,
   getErrorMessage,
+  updateCompletionEmployee,
+  updateScheduledMaintenanceLog,
 } from "../api/client";
 import { APP_USAGE_START_DATE } from "../domain/history";
 import {
+  bucharestDateTimeToIso,
   formatBucharestDateTime,
   formatDisplayDate,
   getBucharestDate,
+  getBucharestNowParts,
 } from "../shared/timezone";
 import type {
   HistoryCategory,
@@ -29,12 +34,14 @@ import type {
   RosterData,
   TemplateLogPhoto,
 } from "../shared/types";
+import { ADMIN_PIN } from "./AdminPinModal";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import {
   Button,
   EmptyState,
   SkeletonCard,
   StatusDot,
+  Time24Input,
   inputClassName,
   selectClassName,
 } from "./ui/Primitives";
@@ -75,6 +82,81 @@ export function HistoryView({ roster, isAdmin = false }: HistoryViewProps) {
   const [previewPhoto, setPreviewPhoto] = useState<TemplateLogPhoto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<HistoryItem | null>(null);
   const [deletingItem, setDeletingItem] = useState(false);
+
+  const [editTarget, setEditTarget] = useState<HistoryItem | null>(null);
+  const [editBy, setEditBy] = useState("");
+  const [editDate, setEditDate] = useState("");
+  const [editTime, setEditTime] = useState("00:00");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const canEditHistoryItem = (item: HistoryItem): boolean =>
+    item.status === "Completed" &&
+    !item.id.startsWith("comment:") &&
+    item.taskType !== "TEMPLATE";
+
+  const openEditModal = (item: HistoryItem) => {
+    const parts = item.completedAt
+      ? getBucharestNowParts(new Date(item.completedAt))
+      : { date: item.scheduledDate, time: item.scheduledTime ?? "00:00" };
+    setEditTarget(item);
+    setEditBy(item.completedBy ?? "");
+    setEditDate(parts.date);
+    setEditTime(parts.time);
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setEditError(null);
+    const trimmedBy = editBy.trim();
+    if (!trimmedBy) {
+      setEditError("Technician name is required.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editDate) || !/^\d{2}:\d{2}$/.test(editTime)) {
+      setEditError("Please enter a valid date and 24-hour time.");
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const nextCompletedAt = bucharestDateTimeToIso(editDate, editTime);
+      if (editTarget.taskType === "SCHEDULED") {
+        await updateScheduledMaintenanceLog({
+          id: editTarget.id,
+          changedBy: trimmedBy,
+          changedAt: nextCompletedAt,
+          adminPin: ADMIN_PIN,
+        });
+      } else {
+        await updateCompletionEmployee({
+          monthKey: editTarget.scheduledDate.slice(0, 7),
+          id: editTarget.id,
+          completedBy: trimmedBy,
+          completedAt: nextCompletedAt,
+          adminPin: ADMIN_PIN,
+        });
+      }
+      setItems((prev) =>
+        prev.map((entry) =>
+          entry.id === editTarget.id
+            ? { ...entry, completedBy: trimmedBy, completedAt: nextCompletedAt }
+            : entry
+        )
+      );
+      showToast({
+        tone: "success",
+        title: "Entry updated",
+        description: editTarget.taskTitle,
+      });
+      setEditTarget(null);
+    } catch (err) {
+      setEditError(getErrorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -431,7 +513,7 @@ export function HistoryView({ roster, isAdmin = false }: HistoryViewProps) {
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 font-medium">Completed By</th>
                   <th className="py-2.5 pl-4 font-medium">Completed At (Bucharest)</th>
-                  {isAdmin && <th className="w-10 py-2.5 pl-2 font-medium" aria-label="Actions" />}
+                  {isAdmin && <th className="w-16 py-2.5 pl-2 font-medium" aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
@@ -492,15 +574,28 @@ export function HistoryView({ roster, isAdmin = false }: HistoryViewProps) {
                       {isAdmin && (
                         <td className="whitespace-nowrap py-3 pl-2 text-right">
                           {isCompleted && (
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(item)}
-                              className="rounded p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
-                              aria-label={`Delete ${item.taskTitle}`}
-                              title="Delete entry"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              {canEditHistoryItem(item) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(item)}
+                                  className="rounded p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-100"
+                                  aria-label={`Edit ${item.taskTitle}`}
+                                  title="Edit entry"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(item)}
+                                className="rounded p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
+                                aria-label={`Delete ${item.taskTitle}`}
+                                title="Delete entry"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           )}
                         </td>
                       )}
@@ -542,6 +637,17 @@ export function HistoryView({ roster, isAdmin = false }: HistoryViewProps) {
                       <StatusDot tone={isCompleted ? "emerald" : "neutral"}>
                         {item.status}
                       </StatusDot>
+                      {isAdmin && isCompleted && canEditHistoryItem(item) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="rounded p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-100"
+                          aria-label={`Edit ${item.taskTitle}`}
+                          title="Edit entry"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       {isAdmin && isCompleted && (
                         <button
                           type="button"
@@ -611,6 +717,73 @@ export function HistoryView({ roster, isAdmin = false }: HistoryViewProps) {
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      <Modal
+        isOpen={editTarget !== null}
+        onClose={() => setEditTarget(null)}
+        title="Edit History Entry"
+        subtitle={editTarget?.taskTitle}
+        icon={<Edit2 className="h-4 w-4" />}
+      >
+        <form onSubmit={handleSaveEdit} className="space-y-4">
+          {editError && (
+            <div className="flex items-center gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+              <span>{editError}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              Completed by
+            </label>
+            <input
+              type="text"
+              list="edit-history-roster-list"
+              value={editBy}
+              onChange={(e) => setEditBy(e.target.value)}
+              className={inputClassName}
+              required
+            />
+            {employeeOptions.length > 0 && (
+              <datalist id="edit-history-roster-list">
+                {employeeOptions.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              Completed Date & Time (24-hour, Bucharest)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={editDate}
+                onChange={(e) => setEditDate(e.target.value)}
+                className={`${inputClassName} w-auto flex-1`}
+                required
+              />
+              <Time24Input
+                value={editTime}
+                onChange={setEditTime}
+                ariaLabel="Edit completed time"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-white/[0.06] pt-3">
+            <Button type="button" variant="ghost" onClick={() => setEditTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={savingEdit}>
+              {savingEdit ? "Saving..." : "Save Changes"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
