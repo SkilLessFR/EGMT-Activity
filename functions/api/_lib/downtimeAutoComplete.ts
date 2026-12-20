@@ -151,25 +151,57 @@ export async function autoCompletePastRouletteDowntimeTasks(
     return false;
   }
 
-  const [monthMap, roster] = await Promise.all([
+  const [monthMap, roster, logsRaw] = await Promise.all([
     getMonthCompletionsMap(kv, monthKey),
     kv.get<RosterData>(rosterKey(monthKey), "json"),
+    kv.get<ScheduledMaintenanceLog[]>(KV_KEYS.scheduledLogs, "json"),
   ]);
 
   const existingTaskCompletions = Object.values(monthMap).filter(
     (c) => c.taskType === "MAINTENANCE"
   );
+  const existingLogs = logsRaw ?? [];
 
   let completionsChanged = false;
   let logsChanged = false;
 
   for (const task of candidates) {
-    const alreadyCompleted = existingTaskCompletions.some(
+    const taskTitle = buildDowntimeTaskTitle(task);
+    const dtCompletions = existingTaskCompletions.filter(
       (c) => c.taskId === task.id && c.scheduledDate === task.scheduledDate
     );
-    if (alreadyCompleted) continue;
+    const dtAnchorTime = bucharestDateTimeToIso(
+      task.scheduledDate,
+      task.window === "MORNING" ? "14:00" : "22:00"
+    );
 
-    const taskTitle = buildDowntimeTaskTitle(task);
+    if (dtCompletions.length > 0) {
+      // Backfill scheduled ball-change logs ONLY if none exist yet for this DT
+      // (e.g. DT completed before auto-sync deployed). Never re-add if an admin
+      // deleted one individual item's entry while others remain.
+      const dtNote = `DT: ${taskTitle}`;
+      const autoNote = `Auto (DT): ${taskTitle}`;
+      const hasAnyLogForDt = existingLogs.some(
+        (l) => l.notes === dtNote || l.notes === autoNote
+      );
+      if (!hasAnyLogForDt) {
+        const who = Array.from(
+          new Set(dtCompletions.map((c) => c.completedBy))
+        ).join(", ");
+        const addedLogs = await syncDowntimeScheduledLogs({
+          kv,
+          taskTitle,
+          changedBy: who,
+          changedAt: dtAnchorTime,
+          notePrefix: "DT",
+        });
+        if (addedLogs > 0) {
+          logsChanged = true;
+        }
+      }
+      continue;
+    }
+
     const onShiftEmployees = getEligibleMaintenanceEmployees(
       roster,
       task.scheduledDate,
@@ -181,13 +213,6 @@ export async function autoCompletePastRouletteDowntimeTasks(
         : task.assignedPeople && task.assignedPeople.length > 0
           ? task.assignedPeople
           : ["Auto (DT)"];
-
-    // MORNING: 14:00 on scheduledDate (anchors to scheduledDate -> +5d = scheduledDate + 5 at 00:00)
-    // NIGHT: 22:00 on scheduledDate (anchors to scheduledDate + 1 -> +5d = scheduledDate + 6 at 00:00)
-    const completedAt = bucharestDateTimeToIso(
-      task.scheduledDate,
-      task.window === "MORNING" ? "14:00" : "22:00"
-    );
 
     for (const employee of assignees) {
       const kvKey = maintenanceCompletionKey(monthKey, task.id, employee);
@@ -201,7 +226,7 @@ export async function autoCompletePastRouletteDowntimeTasks(
         scheduledDate: task.scheduledDate,
         window: task.window,
         completedBy: employee,
-        completedAt,
+        completedAt: dtAnchorTime,
       };
       monthMap[kvKey] = completion;
       completionsChanged = true;
@@ -211,7 +236,7 @@ export async function autoCompletePastRouletteDowntimeTasks(
       kv,
       taskTitle,
       changedBy: assignees.join(", "),
-      changedAt: completedAt,
+      changedAt: dtAnchorTime,
       notePrefix: "Auto (DT)",
     });
     if (addedLogs > 0) {
