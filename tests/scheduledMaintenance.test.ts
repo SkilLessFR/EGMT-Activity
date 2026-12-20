@@ -4,6 +4,7 @@ import {
   computeScheduledMaintenanceStatus,
   generateScheduledDailyOccurrences,
   getEffectiveCycleAnchorDate,
+  getScheduledItemIdsForDowntimeTask,
 } from "../src/domain/scheduledMaintenance";
 import type { ScheduledMaintenanceLog } from "../src/shared/types";
 
@@ -191,5 +192,50 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
     expect(
       getEffectiveCycleAnchorDate("2026-12-13T20:30:00.000Z", preMidnightItem)
     ).toBe("2026-12-13");
+  });
+
+  it("maps Downtime tasks for Studio 31, 5, and A25 to their ball-change items without false positives", () => {
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P1 Studio 31 (B-1) · Ball change, cleaning"
+      )
+    ).toEqual(["RA 31.3", "RA31.1"]);
+
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P1 Studio 5 (B-2) · Ball change, cleaning"
+      )
+    ).toEqual(["R5.1"]);
+
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P1 Studio A25 (AFI-1) · Ball change, cleaning"
+      )
+    ).toEqual(["A25.3", "A25.2", "A25.1"]);
+
+    // Negative cases: must not match Studio 25, A31, 50, or other studios
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P1 Studio 25 (PWR) (C-1) · Roulette check, rotate, leveling"
+      )
+    ).toEqual([]);
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P1 Studio 25 VB (C-1) · Add 2 sets, cleaning"
+      )
+    ).toEqual([]);
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P3 Studio A31 (AFI-2) · Roulette check, rotate, leveling"
+      )
+    ).toEqual([]);
+    expect(
+      getScheduledItemIdsForDowntimeTask(
+        "P1 Studio 50 - MR 3000 (B-1) · Cleaning"
+      )
+    ).toEqual([]);
+    expect(
+      getScheduledItemIdsForDowntimeTask("P1 Studio 28 (B-1) · Cleaning")
+    ).toEqual([]);
   });
 });

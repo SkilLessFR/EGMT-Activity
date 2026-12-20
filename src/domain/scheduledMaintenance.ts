@@ -25,6 +25,32 @@ export const DEFAULT_CYCLE_DAYS = 5;
 export const DEFAULT_WARNING_DAYS = 1;
 
 /**
+ * Maps a Downtime (DT) studio identifier to the Scheduled Maintenance ball-change
+ * item IDs whose 5-day cycle resets when that studio's DT task is completed.
+ */
+export const DOWNTIME_STUDIO_TO_SCHEDULED_ITEM_IDS: Record<string, string[]> = {
+  "31": ["RA 31.3", "RA31.1"],
+  "5": ["R5.1"],
+  A25: ["A25.3", "A25.2", "A25.1"],
+};
+
+/**
+ * Extracts matching Scheduled Maintenance ball-change item IDs from a
+ * Downtime task title (e.g. "P1 Studio 31 (B-1) · Ball change, cleaning"
+ * or "P1 Studio A25 (AFI-1) · Ball change, cleaning").
+ *
+ * Word boundaries ensure "Studio A31", "Studio 50", and "Studio 25" do not
+ * false-match "31", "5", or "A25".
+ */
+export function getScheduledItemIdsForDowntimeTask(
+  taskTitle: string
+): string[] {
+  const match = /\bstudio\s+(31|5|a25)\b/i.exec(taskTitle);
+  if (!match) return [];
+  return DOWNTIME_STUDIO_TO_SCHEDULED_ITEM_IDS[match[1].toUpperCase()] ?? [];
+}
+
+/**
  * Default roulette ball-change machines recycled from Roulette-Tracker.
  */
 export const DEFAULT_ROULETTE_ITEMS: ScheduledMaintenanceItem[] = [
