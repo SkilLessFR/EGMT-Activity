@@ -13,6 +13,7 @@ import {
 import {
   createScheduledItem,
   deleteScheduledItem,
+  fetchComments,
   fetchScheduledMaintenance,
   getErrorMessage,
   logScheduledMaintenanceChange,
@@ -24,6 +25,7 @@ import {
   formatBucharestDateTime,
   formatDisplayDate,
   getBucharestDate,
+  getPreviousCalendarDate,
 } from "../shared/timezone";
 import type {
   RosterData,
@@ -32,6 +34,7 @@ import type {
   ScheduledMaintenanceStatus,
   ScheduledMaintenanceWithStatus,
   TargetShift,
+  TaskComment,
 } from "../shared/types";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import {
@@ -119,6 +122,8 @@ export function ScheduledMaintenanceView({
 
   // Item History Modal
   const [historyTarget, setHistoryTarget] = useState<ScheduledMaintenanceItem | null>(null);
+  const [historyComments, setHistoryComments] = useState<TaskComment[]>([]);
+  const [loadingHistoryComments, setLoadingHistoryComments] = useState(false);
 
   // Add / Edit Item Modal
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -385,6 +390,76 @@ export function ScheduledMaintenanceView({
     if (!historyTarget) return [];
     return logs.filter((l) => l.itemId === historyTarget.id);
   }, [historyTarget, logs]);
+
+  useEffect(() => {
+    if (!historyTarget) {
+      setHistoryComments([]);
+      setLoadingHistoryComments(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingHistoryComments(true);
+
+    const monthSet = new Set<string>();
+    const today = getBucharestDate();
+    monthSet.add(today.slice(0, 7));
+    monthSet.add(getPreviousCalendarDate(`${today.slice(0, 7)}-01`).slice(0, 7));
+    for (const l of logs) {
+      if (l.itemId === historyTarget.id) {
+        monthSet.add(getBucharestDate(new Date(l.changedAt)).slice(0, 7));
+      }
+    }
+
+    Promise.all(
+      Array.from(monthSet).map((month) => fetchComments({ month }).catch(() => []))
+    )
+      .then((batches) => {
+        if (cancelled) return;
+        const seen = new Set<string>();
+        const matched: TaskComment[] = [];
+        for (const c of batches.flat()) {
+          if (seen.has(c.id)) continue;
+          if (
+            c.occurrenceId.startsWith("scheduled:") &&
+            c.taskId === historyTarget.id
+          ) {
+            seen.add(c.id);
+            matched.push(c);
+          }
+        }
+        matched.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        setHistoryComments(matched);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingHistoryComments(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [historyTarget, logs]);
+
+  const targetHistoryEntries = useMemo(() => {
+    const logEntries = targetHistoryLogs.map((l) => ({
+      kind: "log" as const,
+      id: `log:${l.id}`,
+      timestamp: l.changedAt,
+      author: l.changedBy,
+      text: l.notes,
+    }));
+    const commentEntries = historyComments.map((c) => ({
+      kind: "comment" as const,
+      id: `comment:${c.id}`,
+      timestamp: c.createdAt,
+      author: c.author,
+      text: c.message,
+      photoDataUrl: c.photoDataUrl,
+    }));
+    return [...logEntries, ...commentEntries].sort((a, b) =>
+      b.timestamp.localeCompare(a.timestamp)
+    );
+  }, [targetHistoryLogs, historyComments]);
 
   return (
     <div className="space-y-6">
@@ -814,23 +889,48 @@ export function ScheduledMaintenanceView({
         }
         icon={<History className="h-4 w-4" />}
       >
-        {targetHistoryLogs.length === 0 ? (
+        {targetHistoryEntries.length === 0 ? (
           <p className="py-6 text-center text-xs text-zinc-500">
-            No changes recorded for this item yet.
+            {loadingHistoryComments
+              ? "Loading history..."
+              : "No changes or comments recorded for this item yet."}
           </p>
         ) : (
           <div className="max-h-80 divide-y divide-white/[0.06] overflow-y-auto">
-            {targetHistoryLogs.map((l) => (
-              <div key={l.id} className="py-2.5 text-xs">
+            {targetHistoryEntries.map((entry) => (
+              <div key={entry.id} className="py-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-zinc-100">{l.changedBy}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-zinc-100">
+                      {entry.author}
+                    </span>
+                    {entry.kind === "comment" && (
+                      <span className="rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                        Comment
+                      </span>
+                    )}
+                  </div>
                   <span className="font-mono tabular-nums text-zinc-400">
-                    {formatBucharestDateTime(l.changedAt)}
+                    {formatBucharestDateTime(entry.timestamp)}
                   </span>
                 </div>
-                {l.notes && <p className="mt-1 text-zinc-400">{l.notes}</p>}
+                {entry.text && (
+                  <p className="mt-1 text-zinc-400">{entry.text}</p>
+                )}
+                {entry.kind === "comment" && entry.photoDataUrl && (
+                  <img
+                    src={entry.photoDataUrl}
+                    alt="Comment attachment"
+                    className="mt-2 max-h-40 rounded-lg border border-white/[0.08] object-contain"
+                  />
+                )}
               </div>
             ))}
+            {loadingHistoryComments && (
+              <p className="py-2 text-center text-[11px] text-zinc-500">
+                Loading comments...
+              </p>
+            )}
           </div>
         )}
       </Modal>
