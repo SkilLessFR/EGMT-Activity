@@ -584,13 +584,18 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
   }
 
   if (
-    (category === "ALL" || category === "DAILY") &&
+    (category === "ALL" || category === "DAILY" || category === "SCHEDULED") &&
     Array.isArray(taskComments)
   ) {
     for (const c of taskComments) {
       const trimmedMessage = c.message?.trim() ?? "";
       const hasPhoto = Boolean(c.photoDataUrl?.trim());
       if (!trimmedMessage && !hasPhoto) {
+        continue;
+      }
+      const isScheduledComment = c.occurrenceId.startsWith("scheduled:");
+      const commentTaskType = isScheduledComment ? "SCHEDULED" : "DAILY";
+      if (category !== "ALL" && category !== commentTaskType) {
         continue;
       }
       const occTimeMatch = /^daily:[^:]+:\d{4}-\d{2}-\d{2}:(\d{2}:\d{2})$/.exec(
@@ -604,7 +609,7 @@ export function buildUnifiedHistory(input: BuildHistoryInput): HistoryItem[] {
         id: `comment:${c.id}`,
         occurrenceId: c.occurrenceId,
         taskId: c.taskId,
-        taskType: "DAILY",
+        taskType: commentTaskType,
         taskTitle: `${c.taskTitle} · ${msgPart}`,
         scheduledDate: c.scheduledDate,
         scheduledTime,

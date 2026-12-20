@@ -109,7 +109,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           })
         )
       : Promise.resolve([]),
-    includeDaily
+    includeDaily || includeScheduled
       ? Promise.all(months.map((m) => getMonthComments(kv, m)))
       : Promise.resolve([]),
   ]);
@@ -137,7 +137,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         : DEFAULT_ROULETTE_ITEMS
       : undefined,
     templateLogs: includeTemplate ? templateBatches.flat() : undefined,
-    taskComments: includeDaily ? commentBatches.flat() : undefined,
+    taskComments: includeDaily || includeScheduled ? commentBatches.flat() : undefined,
     filters: {
       from,
       to,
