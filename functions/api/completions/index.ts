@@ -1,18 +1,16 @@
 import type { PagesFunction } from "@cloudflare/workers-types";
-import {
-  DEFAULT_ROULETTE_ITEMS,
-  getScheduledItemIdsForDowntimeTask,
-} from "../../../src/domain/scheduledMaintenance";
 import { getBucharestDate } from "../../../src/shared/timezone";
 import type {
   CompletionsListResponse,
   CreateCompletionRequest,
   CreateCompletionResponse,
-  ScheduledMaintenanceItem,
-  ScheduledMaintenanceLog,
   TaskCompletion,
   TaskType,
 } from "../../../src/shared/types";
+import {
+  autoCompletePastRouletteDowntimeTasks,
+  syncDowntimeScheduledLogs,
+} from "../_lib/downtimeAutoComplete";
 import {
   errorResponse,
   isNonEmptyString,
@@ -30,64 +28,8 @@ import {
   type Env,
   getMonthCompletions,
   getMonthCompletionsMap,
-  KV_KEYS,
   maintenanceCompletionKey,
 } from "../_lib/kv";
-
-async function syncDowntimeScheduledLogs(params: {
-  kv: KVNamespace;
-  taskTitle: string;
-  changedBy: string;
-  changedAt: string;
-}): Promise<void> {
-  const { kv, taskTitle, changedBy, changedAt } = params;
-  const targetItemIds = getScheduledItemIdsForDowntimeTask(taskTitle);
-  if (targetItemIds.length === 0) return;
-
-  const [itemsRaw, logsRaw] = await Promise.all([
-    kv.get<ScheduledMaintenanceItem[]>(KV_KEYS.scheduledItems, "json"),
-    kv.get<ScheduledMaintenanceLog[]>(KV_KEYS.scheduledLogs, "json"),
-  ]);
-
-  const items = itemsRaw ?? DEFAULT_ROULETTE_ITEMS;
-  const existingLogs = logsRaw ?? [];
-  const dtDate = getBucharestDate(new Date(changedAt));
-  const note = `DT: ${taskTitle}`;
-  const now = new Date().toISOString();
-
-  const newLogs: ScheduledMaintenanceLog[] = [];
-  for (const targetId of targetItemIds) {
-    const item = items.find((i) => i.id === targetId);
-    if (!item) continue;
-
-    // Avoid duplicating the same DT reset when multiple techs complete one occurrence
-    const alreadyLogged = existingLogs.some(
-      (l) =>
-        l.itemId === item.id &&
-        l.notes === note &&
-        getBucharestDate(new Date(l.changedAt)) === dtDate
-    );
-    if (alreadyLogged) continue;
-
-    newLogs.push({
-      id: crypto.randomUUID(),
-      itemId: item.id,
-      itemName: item.name,
-      location: item.location,
-      changedAt,
-      changedBy,
-      notes: note,
-      createdAt: now,
-    });
-  }
-
-  if (newLogs.length === 0) return;
-
-  const nextLogs = [...newLogs, ...existingLogs].sort((a, b) =>
-    b.changedAt.localeCompare(a.changedAt)
-  );
-  await kv.put(KV_KEYS.scheduledLogs, JSON.stringify(nextLogs));
-}
 
 function isValidTaskType(val: unknown): val is TaskType {
   return val === "DAILY" || val === "MAINTENANCE";
@@ -179,6 +121,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   const kv = context.env.EGMT_ACTIVIT;
+  if (taskTypeParam !== "DAILY") {
+    await autoCompletePastRouletteDowntimeTasks(kv, monthKey);
+  }
   let completions = await getMonthCompletions(
     kv,
     monthKey,

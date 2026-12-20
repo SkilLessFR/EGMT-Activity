@@ -1,11 +1,13 @@
 import type { PagesFunction } from "@cloudflare/workers-types";
 import { DEFAULT_ROULETTE_ITEMS } from "../../../src/domain/scheduledMaintenance";
+import { getBucharestDate } from "../../../src/shared/timezone";
 import type {
   CreateScheduledItemRequest,
   ScheduledMaintenanceItem,
   ScheduledMaintenanceListResponse,
   ScheduledMaintenanceLog,
 } from "../../../src/shared/types";
+import { autoCompletePastRouletteDowntimeTasks } from "../_lib/downtimeAutoComplete";
 import {
   errorResponse,
   isNonEmptyString,
@@ -32,6 +34,7 @@ async function loadLogs(kv: KVNamespace): Promise<ScheduledMaintenanceLog[]> {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const kv = context.env.EGMT_ACTIVIT;
+  await autoCompletePastRouletteDowntimeTasks(kv, getBucharestDate().slice(0, 7));
   const [items, logs] = await Promise.all([loadItems(kv), loadLogs(kv)]);
   const response: ScheduledMaintenanceListResponse = { items, logs };
   return jsonResponse(response, 200);
