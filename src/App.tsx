@@ -90,6 +90,7 @@ export default function App() {
             <ScheduledMaintenanceView
               roster={currentRoster}
               onOpenRosterModal={() => setRosterModalOpen(true)}
+              isAdmin={isAdmin}
             />
           )}
           {activeSection === "downtime" && (
@@ -99,7 +100,9 @@ export default function App() {
               onOpenRosterModal={() => setRosterModalOpen(true)}
             />
           )}
-          {activeSection === "history" && <HistoryView roster={currentRoster} />}
+          {activeSection === "history" && (
+            <HistoryView roster={currentRoster} isAdmin={isAdmin} />
+          )}
         </main>
 
         <RosterModal

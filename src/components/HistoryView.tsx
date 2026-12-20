@@ -9,6 +9,10 @@ import {
   X,
 } from "lucide-react";
 import {
+  deleteComment,
+  deleteCompletion,
+  deleteScheduledMaintenanceLog,
+  deleteTemplateLog,
   downloadHistoryExport,
   fetchHistory,
   getErrorMessage,
@@ -25,7 +29,7 @@ import type {
   RosterData,
   TemplateLogPhoto,
 } from "../shared/types";
-import { Modal } from "./ui/Modal";
+import { ConfirmDialog, Modal } from "./ui/Modal";
 import {
   Button,
   EmptyState,
@@ -38,6 +42,7 @@ import { useToast } from "./ui/Toast";
 
 interface HistoryViewProps {
   roster: RosterData | null;
+  isAdmin?: boolean;
 }
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
@@ -49,7 +54,7 @@ function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
-export function HistoryView({ roster }: HistoryViewProps) {
+export function HistoryView({ roster, isAdmin = false }: HistoryViewProps) {
   const { showToast } = useToast();
   const today = useMemo(() => getBucharestDate(), []);
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -68,6 +73,40 @@ export function HistoryView({ roster }: HistoryViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [exportingType, setExportingType] = useState<"daily" | "downtime" | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<TemplateLogPhoto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<HistoryItem | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeletingItem(true);
+    try {
+      const month = deleteTarget.scheduledDate.slice(0, 7);
+      if (deleteTarget.id.startsWith("comment:")) {
+        await deleteComment(deleteTarget.id.slice("comment:".length), month);
+      } else if (deleteTarget.taskType === "SCHEDULED") {
+        await deleteScheduledMaintenanceLog(deleteTarget.id);
+      } else if (deleteTarget.taskType === "TEMPLATE") {
+        await deleteTemplateLog(deleteTarget.id, month);
+      } else {
+        await deleteCompletion(deleteTarget.id, month);
+      }
+      setItems((prev) => prev.filter((entry) => entry.id !== deleteTarget.id));
+      showToast({
+        tone: "info",
+        title: "Entry deleted",
+        description: deleteTarget.taskTitle,
+      });
+      setDeleteTarget(null);
+    } catch (err) {
+      showToast({
+        tone: "error",
+        title: "Delete failed",
+        description: getErrorMessage(err),
+      });
+    } finally {
+      setDeletingItem(false);
+    }
+  };
 
   const loadHistory = useCallback(async () => {
     if (!fromDate || !toDate) return;
@@ -392,6 +431,7 @@ export function HistoryView({ roster }: HistoryViewProps) {
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 font-medium">Completed By</th>
                   <th className="py-2.5 pl-4 font-medium">Completed At (Bucharest)</th>
+                  {isAdmin && <th className="w-10 py-2.5 pl-2 font-medium" aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
@@ -449,6 +489,21 @@ export function HistoryView({ roster }: HistoryViewProps) {
                       <td className="whitespace-nowrap py-3 pl-4 font-mono text-xs tabular-nums text-zinc-500">
                         {item.completedAt ? formatBucharestDateTime(item.completedAt) : "—"}
                       </td>
+                      {isAdmin && (
+                        <td className="whitespace-nowrap py-3 pl-2 text-right">
+                          {isCompleted && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              className="rounded p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
+                              aria-label={`Delete ${item.taskTitle}`}
+                              title="Delete entry"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -483,9 +538,22 @@ export function HistoryView({ roster }: HistoryViewProps) {
                               : "Downtime"}
                       </span>
                     </div>
-                    <StatusDot tone={isCompleted ? "emerald" : "neutral"}>
-                      {item.status}
-                    </StatusDot>
+                    <div className="flex items-center gap-1.5">
+                      <StatusDot tone={isCompleted ? "emerald" : "neutral"}>
+                        {item.status}
+                      </StatusDot>
+                      {isAdmin && isCompleted && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(item)}
+                          className="rounded p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
+                          aria-label={`Delete ${item.taskTitle}`}
+                          title="Delete entry"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-1.5 text-sm font-medium text-zinc-100">{item.taskTitle}</div>
                   {item.photos && item.photos.length > 0 && (
@@ -534,6 +602,15 @@ export function HistoryView({ roster }: HistoryViewProps) {
           />
         )}
       </Modal>
+
+      <ConfirmDialog
+        isOpen={deleteTarget !== null}
+        title="Delete History Entry"
+        description={`Delete "${deleteTarget?.taskTitle ?? ""}"? This cannot be undone.`}
+        busy={deletingItem}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

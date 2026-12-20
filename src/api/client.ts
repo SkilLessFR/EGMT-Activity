@@ -476,3 +476,24 @@ export async function updateScheduledMaintenanceLog(payload: {
   );
   return data.log;
 }
+
+export async function deleteScheduledMaintenanceLog(id: string): Promise<void> {
+  await requestJson<DeleteResponse>(
+    `/api/scheduled-maintenance/logs?id=${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function deleteCompletion(id: string, month: string): Promise<void> {
+  const qs = new URLSearchParams({ id, month });
+  await requestJson<DeleteResponse>(`/api/completions?${qs.toString()}`, {
+    method: "DELETE",
+  });
+}
+
+export async function deleteTemplateLog(id: string, month: string): Promise<void> {
+  const qs = new URLSearchParams({ id, month });
+  await requestJson<DeleteResponse>(`/api/template-logs?${qs.toString()}`, {
+    method: "DELETE",
+  });
+}

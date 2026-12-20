@@ -9,10 +9,13 @@ import {
   History,
   Plus,
   RefreshCw,
+  X,
 } from "lucide-react";
 import {
   createScheduledItem,
+  deleteComment,
   deleteScheduledItem,
+  deleteScheduledMaintenanceLog,
   fetchComments,
   fetchScheduledMaintenance,
   getErrorMessage,
@@ -51,6 +54,7 @@ import { useToast } from "./ui/Toast";
 interface ScheduledMaintenanceViewProps {
   roster: RosterData | null;
   onOpenRosterModal: () => void;
+  isAdmin?: boolean;
 }
 
 const STATUS_LABEL: Record<
@@ -97,6 +101,7 @@ const SCHEDULED_CATEGORY_PRESETS = [
 export function ScheduledMaintenanceView({
   roster,
   onOpenRosterModal,
+  isAdmin = false,
 }: ScheduledMaintenanceViewProps) {
   const { showToast } = useToast();
   const [items, setItems] = useState<ScheduledMaintenanceItem[]>([]);
@@ -124,6 +129,13 @@ export function ScheduledMaintenanceView({
   const [historyTarget, setHistoryTarget] = useState<ScheduledMaintenanceItem | null>(null);
   const [historyComments, setHistoryComments] = useState<TaskComment[]>([]);
   const [loadingHistoryComments, setLoadingHistoryComments] = useState(false);
+  const [deleteHistoryTarget, setDeleteHistoryTarget] = useState<{
+    kind: "log" | "comment";
+    rawId: string;
+    month: string;
+    label: string;
+  } | null>(null);
+  const [deletingHistoryEntry, setDeletingHistoryEntry] = useState(false);
 
   // Add / Edit Item Modal
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -444,6 +456,8 @@ export function ScheduledMaintenanceView({
     const logEntries = targetHistoryLogs.map((l) => ({
       kind: "log" as const,
       id: `log:${l.id}`,
+      rawId: l.id,
+      month: getBucharestDate(new Date(l.changedAt)).slice(0, 7),
       timestamp: l.changedAt,
       author: l.changedBy,
       text: l.notes,
@@ -451,6 +465,8 @@ export function ScheduledMaintenanceView({
     const commentEntries = historyComments.map((c) => ({
       kind: "comment" as const,
       id: `comment:${c.id}`,
+      rawId: c.id,
+      month: c.scheduledDate.slice(0, 7),
       timestamp: c.createdAt,
       author: c.author,
       text: c.message,
@@ -460,6 +476,38 @@ export function ScheduledMaintenanceView({
       b.timestamp.localeCompare(a.timestamp)
     );
   }, [targetHistoryLogs, historyComments]);
+
+  const handleConfirmDeleteHistoryEntry = async () => {
+    if (!deleteHistoryTarget) return;
+    setDeletingHistoryEntry(true);
+    try {
+      if (deleteHistoryTarget.kind === "comment") {
+        await deleteComment(deleteHistoryTarget.rawId, deleteHistoryTarget.month);
+        setHistoryComments((prev) =>
+          prev.filter((c) => c.id !== deleteHistoryTarget.rawId)
+        );
+      } else {
+        await deleteScheduledMaintenanceLog(deleteHistoryTarget.rawId);
+        setLogs((prev) => prev.filter((l) => l.id !== deleteHistoryTarget.rawId));
+      }
+      showToast({
+        tone: "info",
+        title:
+          deleteHistoryTarget.kind === "comment"
+            ? "Comment deleted"
+            : "History entry deleted",
+      });
+      setDeleteHistoryTarget(null);
+    } catch (err) {
+      showToast({
+        tone: "error",
+        title: "Delete failed",
+        description: getErrorMessage(err),
+      });
+    } finally {
+      setDeletingHistoryEntry(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -910,9 +958,29 @@ export function ScheduledMaintenanceView({
                       </span>
                     )}
                   </div>
-                  <span className="font-mono tabular-nums text-zinc-400">
-                    {formatBucharestDateTime(entry.timestamp)}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono tabular-nums text-zinc-400">
+                      {formatBucharestDateTime(entry.timestamp)}
+                    </span>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteHistoryTarget({
+                            kind: entry.kind,
+                            rawId: entry.rawId,
+                            month: entry.month,
+                            label: `${entry.author} (${formatBucharestDateTime(entry.timestamp)})`,
+                          })
+                        }
+                        className="rounded p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
+                        aria-label={`Delete entry by ${entry.author}`}
+                        title="Delete entry"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {entry.text && (
                   <p className="mt-1 text-zinc-400">{entry.text}</p>
@@ -1113,6 +1181,19 @@ export function ScheduledMaintenanceView({
         busy={deletingItem}
         onConfirm={() => void handleDeleteItem()}
         onCancel={() => setConfirmDeleteOpen(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={deleteHistoryTarget !== null}
+        title={
+          deleteHistoryTarget?.kind === "comment"
+            ? "Delete Comment"
+            : "Delete History Entry"
+        }
+        description={`Delete ${deleteHistoryTarget?.label ?? "this entry"}? This cannot be undone.`}
+        busy={deletingHistoryEntry}
+        onConfirm={() => void handleConfirmDeleteHistoryEntry()}
+        onCancel={() => setDeleteHistoryTarget(null)}
       />
     </div>
   );
