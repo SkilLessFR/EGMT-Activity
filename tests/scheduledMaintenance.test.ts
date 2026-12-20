@@ -194,7 +194,7 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
     ).toBe("2026-12-13");
   });
 
-  it("maps Downtime tasks for Studio 31, 5, and A25 to their ball-change items without false positives", () => {
+  it("maps Downtime tasks for Studio 31, 5, A25, A45, 37, and 7 to their scheduled items without false positives", () => {
     expect(
       getScheduledItemIdsForDowntimeTask(
         "P1 Studio 31 (B-1) · Ball change, cleaning"
@@ -213,7 +213,19 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
       )
     ).toEqual(["A25.3", "A25.2", "A25.1"]);
 
-    // Negative cases: must not match Studio 25, A31, 50, or other studios
+    expect(
+      getScheduledItemIdsForDowntimeTask("P2 Studio A45 (AFI-1) · Dice change")
+    ).toEqual(["Dice Change A45 MSB"]);
+
+    expect(
+      getScheduledItemIdsForDowntimeTask("P2 Studio 37 (B-1) · Dice change")
+    ).toEqual(["Dice Change MBC 37"]);
+
+    expect(
+      getScheduledItemIdsForDowntimeTask("P2 Studio 7 (B-2) · Dice change")
+    ).toEqual(["Dice Change SB 7.1"]);
+
+    // Negative cases: must not match Studio 25, 45, A7, A31, 50, or other studios
     expect(
       getScheduledItemIdsForDowntimeTask(
         "P1 Studio 25 (PWR) (C-1) · Roulette check, rotate, leveling"
@@ -225,6 +237,9 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
       )
     ).toEqual([]);
     expect(
+      getScheduledItemIdsForDowntimeTask("P2 Studio 45 (B-1) · Cleaning")
+    ).toEqual([]);
+    expect(
       getScheduledItemIdsForDowntimeTask(
         "P3 Studio A31 (AFI-2) · Roulette check, rotate, leveling"
       )
@@ -233,6 +248,9 @@ describe("scheduledMaintenance domain (Roulette-Tracker logic)", () => {
       getScheduledItemIdsForDowntimeTask(
         "P1 Studio 50 - MR 3000 (B-1) · Cleaning"
       )
+    ).toEqual([]);
+    expect(
+      getScheduledItemIdsForDowntimeTask("P1 Studio 70 (B-1) · Cleaning")
     ).toEqual([]);
     expect(
       getScheduledItemIdsForDowntimeTask("P1 Studio 28 (B-1) · Cleaning")

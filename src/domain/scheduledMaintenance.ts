@@ -25,27 +25,31 @@ export const DEFAULT_CYCLE_DAYS = 5;
 export const DEFAULT_WARNING_DAYS = 1;
 
 /**
- * Maps a Downtime (DT) studio identifier to the Scheduled Maintenance ball-change
- * item IDs whose 5-day cycle resets when that studio's DT task is completed.
+ * Maps a Downtime (DT) studio identifier to the Scheduled Maintenance item IDs
+ * or exact names whose cycle resets when that studio's DT task is completed.
  */
 export const DOWNTIME_STUDIO_TO_SCHEDULED_ITEM_IDS: Record<string, string[]> = {
   "31": ["RA 31.3", "RA31.1"],
   "5": ["R5.1"],
   A25: ["A25.3", "A25.2", "A25.1"],
+  A45: ["Dice Change A45 MSB"],
+  "37": ["Dice Change MBC 37"],
+  "7": ["Dice Change SB 7.1"],
 };
 
 /**
- * Extracts matching Scheduled Maintenance ball-change item IDs from a
- * Downtime task title (e.g. "P1 Studio 31 (B-1) · Ball change, cleaning"
- * or "P1 Studio A25 (AFI-1) · Ball change, cleaning").
+ * Extracts matching Scheduled Maintenance item IDs or exact names from a
+ * Downtime task title (e.g. "P1 Studio 31 (B-1) · Ball change, cleaning",
+ * "P1 Studio A25 (AFI-1) · Ball change, cleaning", or
+ * "P2 Studio A45 (AFI-1) · Dice change").
  *
- * Word boundaries ensure "Studio A31", "Studio 50", and "Studio 25" do not
- * false-match "31", "5", or "A25".
+ * Word boundaries ensure "Studio A31", "Studio 50", "Studio 25", and
+ * "Studio 45" do not false-match.
  */
 export function getScheduledItemIdsForDowntimeTask(
   taskTitle: string
 ): string[] {
-  const match = /\bstudio\s+(31|5|a25)\b/i.exec(taskTitle);
+  const match = /\bstudio\s+(31|5|a25|a45|37|7)\b/i.exec(taskTitle);
   if (!match) return [];
   return DOWNTIME_STUDIO_TO_SCHEDULED_ITEM_IDS[match[1].toUpperCase()] ?? [];
 }

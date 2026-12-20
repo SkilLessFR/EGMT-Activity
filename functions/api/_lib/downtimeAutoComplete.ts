@@ -86,7 +86,10 @@ export async function syncDowntimeScheduledLogs(params: {
 
   const newLogs: ScheduledMaintenanceLog[] = [];
   for (const targetId of targetItemIds) {
-    const item = items.find((i) => i.id === targetId);
+    const targetLower = targetId.trim().toLowerCase();
+    const item = items.find(
+      (i) => i.id === targetId || i.name.trim().toLowerCase() === targetLower
+    );
     if (!item) continue;
 
     // Avoid duplicating the same DT reset when multiple techs complete one occurrence
