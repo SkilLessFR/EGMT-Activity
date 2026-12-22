@@ -3,6 +3,7 @@ import type { TaskComment, TaskCompletion } from "../../../src/shared/types";
 
 export interface Env {
   EGMT_ACTIVIT: KVNamespace;
+  EGMT_ROSTER?: KVNamespace;
 }
 
 export const KV_KEYS = {

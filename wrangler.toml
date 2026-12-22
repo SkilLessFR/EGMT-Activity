@@ -7,3 +7,8 @@ pages_build_output_dir = "dist"
 binding = "EGMT_ACTIVIT"
 id = "a183c5a4dcff4f80a59a2431287d3b03"
 preview_id = "a183c5a4dcff4f80a59a2431287d3b03"
+
+[[kv_namespaces]]
+binding = "EGMT_ROSTER"
+id = "cf9cfb28ac444f698d57fdb38aac9bba"
+preview_id = "cf9cfb28ac444f698d57fdb38aac9bba"
